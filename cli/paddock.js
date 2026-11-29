@@ -67,8 +67,13 @@ async function call(s, path, init = {}) {
 // PADDOCK_DOCKER overrides the docker command, e.g. "sudo docker" on a host
 // where your user is not in the docker group.
 const dockerCmd = (process.env.PADDOCK_DOCKER ?? "docker").split(/\s+/).filter(Boolean);
+// `--on <ssh target>` runs the space on another machine's Docker over ssh
+// (DOCKER_HOST=ssh://…), such as a machine with a GPU.
 function docker(args, opts = {}) {
-  const r = spawnSync(dockerCmd[0], [...dockerCmd.slice(1), ...args], { encoding: "utf8", ...opts });
+  const { host, ...rest } = opts;
+  const env = host ? { ...process.env, DOCKER_HOST: `ssh://${host}` } : process.env;
+  const cmd = host ? ["docker"] : dockerCmd;
+  const r = spawnSync(cmd[0], [...cmd.slice(1), ...args], { encoding: "utf8", env, ...rest });
   if (r.status !== 0 && !opts.allowFail) die(`docker ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`);
   return r;
 }
@@ -84,8 +89,77 @@ async function freePort(host, start) {
   die("no free port found");
 }
 
-function tailnetIp() {
-  try { return execFileSync("tailscale", ["ip", "-4"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n")[0]; } catch { return null; }
+function tailnetIp(host) {
+  const [cmd, args] = host ? ["ssh", ["-o", "BatchMode=yes", host, "tailscale ip -4"]] : ["tailscale", ["ip", "-4"]];
+  try { return execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n")[0] || null; } catch { return null; }
+}
+
+/** Ports the host's containers already publish (for picking one on another machine). */
+function usedPorts(host) {
+  const out = docker(["ps", "-a", "--format", "{{.Ports}}"], { host, allowFail: true }).stdout ?? "";
+  return new Set([...out.matchAll(/:(\d+)->/g)].map((m) => Number(m[1])));
+}
+
+/** Which GPU a host can pass to a space: "nvidia", "dri" or "off". */
+function detectGpu(host) {
+  const info = docker(["info", "--format", "{{range $k, $v := .Runtimes}}{{$k}} {{end}}"], { host, allowFail: true }).stdout ?? "";
+  if (/\bnvidia\b/.test(info)) return "nvidia";
+  const dri = host
+    ? spawnSync("ssh", ["-o", "BatchMode=yes", host, "ls /dev/dri"], { encoding: "utf8" }).stdout ?? ""
+    : (existsSync("/dev/dri") ? readdirSync("/dev/dri").join("\n") : "");
+  return /renderD\d+/.test(dri) ? "dri" : "off";
+}
+
+/** docker run flags for a GPU. */
+function gpuFlags(mode, host) {
+  if (mode === "nvidia") return ["--gpus", "all", "-e", "NVIDIA_DRIVER_CAPABILITIES=all"];
+  if (mode === "dri") {
+    // The render node's group, so the space's user may open it.
+    const gid = (host ? spawnSync("ssh", ["-o", "BatchMode=yes", host, "stat -c %g /dev/dri/renderD128"], { encoding: "utf8" }).stdout : spawnSync("stat", ["-c", "%g", "/dev/dri/renderD128"], { encoding: "utf8" }).stdout)?.trim();
+    return ["--device", "/dev/dri", ...(gid ? ["--group-add", gid] : [])];
+  }
+  return [];
+}
+
+/** The identity settings from up/set flags, checked. */
+function identityBody(values) {
+  const body = {};
+  if (values.tz) {
+    try { new Intl.DateTimeFormat("en", { timeZone: values.tz }); } catch { die(`unknown timezone ${values.tz} (an IANA name such as America/Vancouver)`); }
+    body.tz = values.tz;
+  }
+  if (values.lang) {
+    try { Intl.getCanonicalLocales(values.lang); } catch { die(`not a language tag: ${values.lang} (such as en-CA)`); }
+    body.lang = values.lang;
+  }
+  const routes = [values.proxy && "proxy", values["exit-node"] && "exit-node", values.direct && "direct"].filter(Boolean);
+  if (routes.length > 1) die("give one of --proxy, --exit-node or --direct");
+  if (values.direct) body.egress = { kind: "direct" };
+  if (values.proxy) {
+    const url = values.proxy === "-" ? readFileSync(0, "utf8").trim() : values.proxy;
+    try { const u = new URL(url); if (!/^(https?|socks5h?):$/.test(u.protocol)) throw 0; } catch { die("--proxy takes http://[user:pass@]host:port, https://… or socks5://… (or - to read it from stdin)"); }
+    body.egress = { kind: "proxy", url };
+  }
+  if (values["exit-node"]) {
+    body.egress = { kind: "exit-node", node: values["exit-node"] };
+    const f = values["ts-authkey-file"];
+    if (f) body.egress.authKey = readFileSync(f === "-" ? 0 : f, "utf8").trim();
+    else if (process.env.TS_AUTHKEY) body.egress.authKey = process.env.TS_AUTHKEY;
+  }
+  return body;
+}
+
+const identityOptions = {
+  tz: { type: "string" }, lang: { type: "string" }, proxy: { type: "string" }, "exit-node": { type: "string" },
+  "ts-authkey-file": { type: "string" }, direct: { type: "boolean" },
+};
+
+function printIdentity(d) {
+  const e = d.egress;
+  const route = e.kind === "direct" ? "direct (the host's own address)"
+    : e.kind === "proxy" ? `proxy ${e.proxy ?? "(not set: the browser is held)"}`
+    : `exit node ${e.node}${e.exitOnline ? " (connected)" : ` (NOT connected: ${e.problem ?? "starting"})`}`;
+  console.log(`  timezone  ${d.tz}\n  language  ${d.lang}\n  egress    ${route}${d.ready ? "" : "  — the browser's traffic is refused until it is ready"}\n  gpu       ${d.gpu.mode}${d.gpu.note ? ` (${d.gpu.note})` : ""}`);
 }
 
 function openUrl(u) {
@@ -181,46 +255,117 @@ const commands = {
   async up(argv) {
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
       tailnet: { type: "boolean" }, port: { type: "string" }, image: { type: "string" }, resolution: { type: "string" }, scale: { type: "string" },
+      on: { type: "string" }, gpu: { type: "string" }, ...identityOptions,
     } });
-    const name = positionals[0] ?? die("usage: paddock up <space> [--tailnet] [--port N] [--resolution 1600x1000]");
+    const name = positionals[0] ?? die("usage: paddock up <space> [--tailnet] [--on user@host] [--gpu auto|nvidia|dri|off] [--tz Area/City] [--lang en-CA] [--proxy URL | --exit-node NODE]");
     valid(name);
+    const host = values.on;
     const container = `paddock-${name}`;
-    const existing = docker(["inspect", "-f", "{{.State.Running}}", container], { allowFail: true });
+    const ident = identityBody(values);
+    const existing = docker(["inspect", "-f", "{{.State.Running}}", container], { host, allowFail: true });
     if (existing.status === 0) {
-      if (existing.stdout.trim() !== "true") docker(["start", container]);
+      if (existing.stdout.trim() !== "true") docker(["start", container], { host });
     } else {
-      const bind = values.tailnet ? (tailnetIp() ?? die("--tailnet: tailscale has no IPv4 address on this machine")) : "127.0.0.1";
-      const port = values.port ? Number(values.port) : await freePort(bind, 7700);
+      const bind = values.tailnet || host ? (tailnetIp(host) ?? die(`--tailnet: tailscale has no IPv4 address on ${host ?? "this machine"}`)) : "127.0.0.1";
+      const gpuWanted = values.gpu ?? "auto";
+      if (!["auto", "nvidia", "dri", "off"].includes(gpuWanted)) die("--gpu is auto, nvidia, dri or off");
+      const gpu = gpuWanted === "auto" ? detectGpu(host) : gpuWanted;
+      // A new space takes this machine's timezone and language unless told otherwise.
+      const local = Intl.DateTimeFormat().resolvedOptions();
+      const tz = ident.tz ?? local.timeZone ?? "UTC";
+      const lang = ident.lang ?? (local.locale && local.locale !== "und" ? local.locale : "en-US");
+      const egress = ident.egress?.kind ?? "direct";
       const seccomp = join(repo, "space", "seccomp-chromium.json");
-      docker(["run", "-d", "--name", container, "--hostname", name, "--restart", "unless-stopped",
-        "--label", `paddock.space=${name}`,
-        "--security-opt", `seccomp=${seccomp}`,
-        "-e", `PADDOCK_SPACE=${name}`,
-        ...(values.resolution ? ["-e", `PADDOCK_RESOLUTION=${values.resolution}`] : []),
-        ...(values.scale ? ["-e", `PADDOCK_SCALE=${values.scale}`] : []),
-        ...(process.env.PADDOCK_BROWSER_ARGS ? ["-e", `PADDOCK_BROWSER_ARGS=${process.env.PADDOCK_BROWSER_ARGS}`] : []),
-        "-p", `${bind}:${port}:7700`,
-        "-v", `${container}-data:/data`,
-        values.image ?? DEFAULT_IMAGE]);
+      const used = host ? usedPorts(host) : new Set();
+      let port = values.port ? Number(values.port) : host ? 7700 : await freePort(bind, 7700);
+      while (used.has(port) && !values.port) port++;
+      for (let attempt = 0; ; attempt++) {
+        const r = docker(["run", "-d", "--name", container, "--hostname", name, "--restart", "unless-stopped",
+          "--label", `paddock.space=${name}`,
+          "--security-opt", `seccomp=${seccomp}`,
+          "-e", `PADDOCK_SPACE=${name}`, "-e", `PADDOCK_TZ=${tz}`, "-e", `PADDOCK_LANG=${lang}`, "-e", `PADDOCK_GPU=${gpu}`,
+          "-e", `PADDOCK_EGRESS=${egress}`, ...(ident.egress?.node ? ["-e", `PADDOCK_EXIT_NODE=${ident.egress.node}`] : []),
+          ...gpuFlags(gpu, host),
+          ...(values.resolution ? ["-e", `PADDOCK_RESOLUTION=${values.resolution}`] : []),
+          ...(values.scale ? ["-e", `PADDOCK_SCALE=${values.scale}`] : []),
+          ...(process.env.PADDOCK_BROWSER_ARGS ? ["-e", `PADDOCK_BROWSER_ARGS=${process.env.PADDOCK_BROWSER_ARGS}`] : []),
+          "-p", `${bind}:${port}:7700`,
+          "-v", `${container}-data:/data`,
+          values.image ?? DEFAULT_IMAGE], { host, allowFail: true });
+        if (r.status === 0) break;
+        const err = (r.stderr || r.stdout).trim();
+        docker(["rm", "-f", container], { host, allowFail: true });
+        if (/port is already allocated|address already in use/i.test(err) && !values.port && attempt < 50) { port++; continue; }
+        die(`docker run failed: ${err}`);
+      }
+      if (gpu !== "off") console.log(`GPU: ${gpu}${gpuWanted === "auto" ? " (found on the host)" : ""}`);
     }
-    const portLine = docker(["port", container, "7700/tcp"]).stdout.trim().split("\n")[0];
-    const [host, port] = [portLine.slice(0, portLine.lastIndexOf(":")), portLine.slice(portLine.lastIndexOf(":") + 1)];
-    const url = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
+    const portLine = docker(["port", container, "7700/tcp"], { host }).stdout.trim().split("\n")[0];
+    const [bound, port] = [portLine.slice(0, portLine.lastIndexOf(":")), portLine.slice(portLine.lastIndexOf(":") + 1)];
+    const url = `http://${bound === "0.0.0.0" ? "127.0.0.1" : bound}:${port}`;
     process.stdout.write(`starting ${name} `);
     for (let i = 0; i < 90; i++) {
       try { const r = await fetch(new URL("/_paddock/healthz", url)); if (r.ok) break; } catch {}
       process.stdout.write(".");
       await new Promise((r) => setTimeout(r, 1000));
     }
-    const token = docker(["exec", container, "cat", "/data/paddock/token"]).stdout.trim();
+    const token = docker(["exec", container, "cat", "/data/paddock/token"], { host }).stdout.trim();
     const reg = readRegistry();
-    reg.spaces[name] = { url, token, local: { container } };
+    reg.spaces[name] = { url, token, local: { container, ...(host ? { host } : {}) } };
     writeRegistry(reg);
-    console.log(`\n${name} is up at ${url}`);
+    // Secrets (a proxy URL, a Tailscale auth key) go through the API, never the container's environment.
+    if (Object.keys(ident).length) await call({ url, token }, "/_paddock/api/identity", { method: "POST", body: JSON.stringify(ident) }).catch((e) => console.log(`\ncould not apply the settings: ${e.message}`));
+    console.log(`\n${name} is up at ${url}${host ? ` (on ${host})` : ""}`);
+    printIdentity(await call({ url, token }, "/_paddock/api/identity").catch(() => ({ tz: "?", lang: "?", egress: { kind: "?" }, gpu: { mode: "?" }, ready: true })));
     console.log(`  watch:   paddock open ${name}`);
     console.log(`  agents:  paddock join ${name}`);
+    console.log(`  check:   paddock check ${name}   (how sites see it)`);
     if (isLoopback(url)) console.log(`  (only this machine can reach it; \`paddock rm ${name}\` then \`paddock up ${name} --tailnet\` to share it)`);
     else console.log(`  share:   paddock share ${name}`);
+  },
+
+  async set(argv) {
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: identityOptions });
+    const s = space(positionals[0] ?? die("usage: paddock set <space> [--tz Area/City] [--lang en-CA] [--proxy URL|- | --exit-node NODE [--ts-authkey-file F] | --direct]"));
+    const body = identityBody(values);
+    if (!Object.keys(body).length) die("nothing to set: give --tz, --lang, --proxy, --exit-node or --direct");
+    const d = await call(s, "/_paddock/api/identity", { method: "POST", body: JSON.stringify(body) });
+    console.log(`${s.name}: browser restarted${d.browser?.reopened ? ` with its ${d.browser.reopened} pages` : ""}`);
+    printIdentity(d);
+  },
+
+  async identity(argv) {
+    const s = space(argv[0] ?? die("usage: paddock identity <space>"));
+    console.log(s.name);
+    printIdentity(await call(s, "/_paddock/api/identity"));
+  },
+
+  async check(argv) {
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { json: { type: "boolean" } } });
+    const s = space(positionals[0] ?? die("usage: paddock check <space> [--json]"));
+    process.stderr.write(`checking ${s.name}: opening the bot tests in its browser (about 30 s)…\n`);
+    const r = await call(s, "/_paddock/api/check", { method: "POST", body: "{}" });
+    if (values.json) return console.log(JSON.stringify(r, null, 2));
+    const v = r.seen ?? {};
+    console.log(`\n${s.name} as sites see it`);
+    if (v.error) console.log(`  (could not read: ${v.error})`);
+    else {
+      const ip = v.ip ?? {};
+      console.log(`  address   ${ip.address ?? "?"}  ${[ip.city, ip.region, ip.country].filter(Boolean).join(", ")}  ${ip.org ?? ""}`);
+      console.log(`  timezone  ${v.timezone} (address: ${ip.timezone ?? "?"})`);
+      console.log(`  language  ${(v.languages ?? []).join(", ")}`);
+      console.log(`  browser   ${(v.brands ?? []).find((b) => /Chrome/.test(b)) ?? v.userAgent} on ${v.platform} ${v.platformVersion ?? ""}`);
+      console.log(`  webgl     ${v.webgl ? `${v.webgl.vendor} · ${v.webgl.renderer}` : "none"}`);
+      const rtc = Array.isArray(v.webrtc) ? v.webrtc : [];
+      console.log(`  webrtc    ${rtc.length ? [...new Set(rtc.map((c) => `${c.type} ${c.address}`))].join(", ") : "no candidates"}`);
+      console.log(`  screen    ${v.screen} · ${v.cores} cores · webdriver ${v.webdriver}`);
+    }
+    const t = r.tests ?? {};
+    console.log("\ntests");
+    if (t.sannysoft) console.log(`  bot.sannysoft.com          ${t.sannysoft.error ? `error: ${t.sannysoft.error}` : `${t.sannysoft.passed}/${t.sannysoft.total} passed${t.sannysoft.failed?.length ? `; failed: ${t.sannysoft.failed.join("; ")}` : ""}${t.sannysoft.warn?.length ? `; warn: ${t.sannysoft.warn.join(", ")}` : ""}`}`);
+    if (t.rebrowser) console.log(`  bot-detector.rebrowser.net ${t.rebrowser.error ? `error: ${t.rebrowser.error}` : t.rebrowser.tests?.length ? (t.rebrowser.detected.length ? `DETECTED: ${t.rebrowser.detected.join(", ")}` : `no detection (${t.rebrowser.tests.filter((x) => x.status === "ok").length} tests ok)`) : "could not read the results"}`);
+    if (t.browserscan) console.log(`  browserscan.net            ${t.browserscan.error ? `error: ${t.browserscan.error}` : t.browserscan.verdict ? `${t.browserscan.verdict}${t.browserscan.abnormal?.length ? `; abnormal: ${t.browserscan.abnormal.join(", ")}` : ""}` : "could not read the verdict"}`);
+    if (r.notes?.length) { console.log("\nnotes"); for (const n of r.notes) console.log(`  - ${n}`); }
   },
 
   async add(argv) {
@@ -481,7 +626,7 @@ const commands = {
   async down(argv) {
     const s = space(argv[0] ?? die("usage: paddock down <space>"));
     if (!s.local) die(`${s.name} runs on another machine; stop it there.`);
-    docker(["stop", s.local.container]);
+    docker(["stop", s.local.container], { host: s.local.host });
     console.log(`stopped ${s.name} (its data is kept; \`paddock up ${s.name}\` starts it again)`);
   },
 
@@ -489,8 +634,8 @@ const commands = {
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { purge: { type: "boolean" } } });
     const s = space(positionals[0] ?? die("usage: paddock rm <space> [--purge]"));
     if (s.local) {
-      docker(["rm", "-f", s.local.container], { allowFail: true });
-      if (values.purge) docker(["volume", "rm", `${s.local.container}-data`], { allowFail: true });
+      docker(["rm", "-f", s.local.container], { host: s.local.host, allowFail: true });
+      if (values.purge) docker(["volume", "rm", `${s.local.container}-data`], { host: s.local.host, allowFail: true });
     }
     const reg = readRegistry();
     delete reg.spaces[s.name];
@@ -669,9 +814,10 @@ const commands = {
     await new Promise(() => {});
   },
 
-  async build() {
+  async build(argv) {
+    const { values } = parseArgs({ args: argv, options: { on: { type: "string" } } });
     // Tagged as the published image, so `paddock up` uses this build.
-    const r = spawnSync(dockerCmd[0], [...dockerCmd.slice(1), "build", "-t", DEFAULT_IMAGE, join(repo, "space")], { stdio: "inherit" });
+    const r = docker(["build", "-t", DEFAULT_IMAGE, join(repo, "space")], { host: values.on, stdio: "inherit", allowFail: true });
     process.exit(r.status ?? 1);
   },
 
@@ -680,9 +826,18 @@ const commands = {
   help() {
     console.log(`paddock ${VERSION}: shared desktops for agents and people
 
-  paddock build                         build the space image
+  paddock build [--on user@host]        build the space image (here, or on that machine)
   paddock herdr                         add the paddock pane to the Herdr app
   paddock up <space> [--tailnet]        start a space here (--tailnet: reachable from your tailnet)
+      [--on user@host]                  …or on another machine's Docker, over ssh (implies --tailnet)
+      [--gpu auto|nvidia|dri|off]       draw on the host's GPU (auto: when it has one)
+      [--tz Area/City] [--lang en-CA]   what sites see (default: this machine's)
+      [--proxy URL | --exit-node NODE]  where the browser leaves from: one proxy, or an exit node on
+                                        your tailnet (--ts-authkey-file F logs the space in)
+  paddock set <space> [same flags|--direct]  change the timezone, language or egress (restarts Chrome)
+  paddock identity <space>              the space's timezone, language, egress and GPU
+  paddock check <space>                 how sites see it: address, timezone, WebGL, and bot tests
+                                        (bot.sannysoft.com, bot-detector.rebrowser.net, browserscan.net)
   paddock ls                            spaces this machine knows, with agents and leases
   paddock open <space>                  watch and take over in your browser
   paddock watch [space]                 live video in this terminal (Herdr, Ghostty, Kitty)

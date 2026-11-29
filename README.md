@@ -51,7 +51,7 @@ work · watch · 1 agent
 
 ```sh
 curl -fsSL https://paddock.ailio.dev/install.sh | sh
-# or: npm install -g github:ailio-technologies-inc/paddock#v0.1.0
+# or: npm install -g github:ailio-technologies-inc/paddock#v0.2.0
 ```
 
 Needs Node 22+, Docker where spaces run, and ffmpeg where you watch. The
@@ -66,7 +66,17 @@ paddock up work --tailnet            # start space "work", reachable on your tai
 paddock watch work                   # live video in this terminal (i to interact)
 paddock open work                    # or in your browser
 paddock herdr                        # add paddock to the Herdr app
+paddock check work                   # how sites see it: address, timezone, WebGL, bot tests
 ```
+
+On another machine, such as one with a GPU, over ssh:
+
+```sh
+paddock up work --on root@tower      # its Docker, its tailnet address, its GPU (found on its own)
+```
+
+One machine can run several spaces, one per project; each has its own
+profile, logins and agents.
 
 ## Connect an agent
 
@@ -109,9 +119,49 @@ In Herdr: `paddock herdr` installs a `paddock` command and a mod. From the
 command palette, *Paddock: live video of a space* opens a video tab and
 *Paddock: space controls* the agents and pairing pane.
 
+## How a space looks to sites
+
+A space is meant to look like one person's ordinary Chrome, the same one every
+day. `paddock check <space>` opens bot.sannysoft.com,
+bot-detector.rebrowser.net and browserscan.net in it and reports what they see.
+On a GPU machine with its own home address it passes all three: 31/31,
+no detection, "Normal".
+
+- **Timezone and language** default to the machine you run `paddock up` on;
+  `--tz America/Vancouver --lang en-CA` set them (Chrome's clock, Intl,
+  `Accept-Language`, `navigator.languages`). Match them to the address the
+  space leaves from: `paddock check` warns when they disagree.
+- **Where it leaves from.** By default, the host's own address. `--proxy URL`
+  sends the browser through one proxy (http, https or socks5, with a
+  password if it needs one); `--exit-node NODE` through a Tailscale exit node
+  on your tailnet, such as your home network (`--ts-authkey-file` logs the
+  space in once). Either way it is one fixed address: logged-in sites flag a
+  session whose address keeps changing. It fails closed: while the proxy or
+  exit node is not ready, the browser's requests are refused, never sent
+  directly. WebRTC is held to the proxy by Chrome policy, so pages cannot
+  learn the host's address. Secrets go to the space over its API, never into
+  `docker inspect`.
+- **GPU.** `--gpu auto` (the default) passes the host's GPU through when it
+  has one: NVIDIA (with the NVIDIA container runtime) or Intel and AMD
+  (`/dev/dri`). Chrome then draws WebGL and pages on it, and reports the real
+  GPU instead of SwiftShader. Measured on a GTX 1080 Ti: the WebGL Aquarium
+  at 60 fps (10 in software). Ordinary scrolling is about 30 fps either way,
+  which is the stream's own limit.
+- Agents driving the browser through cua-driver leave no automation traces
+  rebrowser's tests can find (no `Runtime.enable` leak, no CDP globals, no
+  webdriver flag).
+
+`paddock set <space> --tz … --lang … --proxy … | --exit-node … | --direct`
+changes them on a running space (Chrome restarts and reopens its pages);
+`paddock identity <space>` shows them.
+
+A Mac's GPU cannot be passed to a Linux space: Docker on macOS (OrbStack,
+Docker Desktop) runs a VM without one. Spaces on a Mac's own desktop are
+planned.
+
 ## Display
 
-Spaces have no GPU, so Chrome draws in software (WebGL through SwiftShader).
+Without a GPU, Chrome draws in software (WebGL through SwiftShader).
 The default is 2400x1500 at 1.5x: pages lay out like 1600x1000 but stay sharp
 on Retina screens. Measured while scrolling: 1x about 45 fps but soft, 1.5x
 about 25 fps, 2x about 9 fps. Pick with `paddock up <space> --resolution
@@ -129,14 +179,20 @@ about 25 fps, 2x about 9 fps. Pick with `paddock up <space> --resolution
 - Importing logins lets every agent in the space act as you on those sites;
   paddock asks for `-y` and copies only the sites you name.
 - cua-driver telemetry is turned off inside spaces.
+- A proxy URL or Tailscale auth key is stored in the space's volume (mode
+  600) and never shown back; the auth key is deleted once the space has
+  logged in.
 
 ## Status
 
-Prototype. Validated on an arm64 Linux compute machine: agents on two machines
+Prototype. Validated on an arm64 Linux compute machine and an amd64 Unraid
+host with a GTX 1080 Ti: agents on two machines
 in their own tabs at once, cross-agent refusals (including stale views of a
 tab), pause, pairing (codes, approvals, guess limits, revocation), live video
-and input in Herdr and the browser. Next: spaces on a real desktop (a Mac's
-own screen and GPU) and on k3s.
+and input in Herdr and the browser. GPU passthrough, proxies (http and socks5, with
+passwords) and the bot tests were measured there; the exit node route is
+tested up to logging in. Next: spaces on a real desktop (a Mac's own screen
+and GPU) and on k3s.
 
 ## License
 

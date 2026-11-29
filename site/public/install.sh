@@ -4,7 +4,7 @@
 # else paddock uses. PADDOCK_VERSION picks another release.
 set -eu
 
-version="${PADDOCK_VERSION:-0.1.0}"
+version="${PADDOCK_VERSION:-0.2.0}"
 say() { printf '%s\n' "$*"; }
 warn() { printf 'paddock: %s\n' "$*" >&2; }
 

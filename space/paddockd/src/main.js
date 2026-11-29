@@ -14,6 +14,8 @@ import { apps } from "./apps.js";
 import { handleMcp, closeAllSessions, closeSessionsForKey } from "./mcp.js";
 import { pageHtml } from "./page.js";
 import * as pair from "./pair.js";
+import * as identity from "./identity.js";
+import { runCheck } from "./check.js";
 
 const COOKIE = "paddock_token";
 
@@ -156,6 +158,20 @@ async function api(req, res, url, who) {
     return json(res, 200, { ...r, sites });
   }
   if (req.method === "GET" && p === "/cookies/domains") return json(res, 200, { domains: await apps.listBrowserCookieDomains() });
+  // How the space looks from outside: timezone, languages, egress, GPU.
+  if (req.method === "GET" && p === "/identity") return json(res, 200, identity.describe());
+  if (req.method === "POST" && p === "/identity") {
+    const b = await readJson(req);
+    try { await identity.update(b); } catch (e) { return json(res, 400, { error: e.message }); }
+    const r = await apps.restartBrowser();
+    const d = identity.describe();
+    state.log({ kind: "identity.changed", agent: by, tz: d.tz, lang: d.lang, egress: d.egress.kind });
+    return json(res, 200, { ...d, browser: r ?? { reopened: 0 } });
+  }
+  if (req.method === "POST" && p === "/check") {
+    const b = await readJson(req).catch(() => ({}));
+    return json(res, 200, await runCheck({ sites: b.sites }));
+  }
   // Joining: pending requests, approvals, pairing codes and agent keys.
   if (req.method === "GET" && p === "/pair") return json(res, 200, { pending: pair.publicPending() });
   let m;
@@ -231,7 +247,7 @@ server.on("upgrade", (req, socket, head) => {
 server.listen(config.port, "0.0.0.0", () => {
   console.log(`paddockd: space ${config.space} on :${config.port}`);
   state.log({ kind: "space.started", space: config.space });
-  apps.startAutostart();
+  identity.applyEgress().catch((e) => state.log({ kind: "error", error: `egress: ${e.message}` })).finally(() => apps.startAutostart());
 });
 
 function shutdown() {

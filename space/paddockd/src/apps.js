@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { config } from "./config.js";
 import * as state from "./state.js";
+import * as identity from "./identity.js";
 
 const run = promisify(execFile);
 // Google Chrome's own profile; a space made with the older Chromium image
@@ -29,35 +30,33 @@ const builtin = [
       "--password-store=basic",
       "--start-maximized",
       "--hide-crash-restore-bubble",
-      // No GPU in a space. Composite pages with Chrome's own software
-      // compositor (much faster than an emulated GPU), and render WebGL
-      // (maps, canvases) with SwiftShader.
-      "--disable-gpu-compositing",
-      "--use-angle=swiftshader",
-      "--enable-unsafe-swiftshader",
-      "--ignore-gpu-blocklist",
       `--force-device-scale-factor=${process.env.PADDOCK_SCALE ?? "1.5"}`,
       // Without a GPU every animated scroll step is drawn in software; jump
       // straight to the new position instead.
-      "--disable-smooth-scrolling",
-      // Extra flags for experiments, e.g. PADDOCK_BROWSER_ARGS="--disable-gpu-compositing".
-      ...(process.env.PADDOCK_BROWSER_ARGS ?? "").split(/\s+/).filter(Boolean),
+      ...(identity.gpuState().mode === "off" ? ["--disable-smooth-scrolling"] : []),
     ],
+    // Read at each start: the GPU or software switches, the language and the
+    // proxy can change with `paddock set`. PADDOCK_BROWSER_ARGS adds flags for
+    // experiments.
+    dynamicArgs: () => [...identity.gpuArgs(), ...identity.chromeArgs(), ...(process.env.PADDOCK_BROWSER_ARGS ?? "").split(/\s+/).filter(Boolean)],
+    env: () => identity.chromeEnv(),
     autostart: true,
     keepAlive: true,
     before() {
       mkdirSync(browserProfile, { recursive: true });
       // One Chromium per space: a lock left by a previous container is stale.
       for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) rmSync(join(browserProfile, f), { force: true });
-      // A container stop kills Chromium; don't greet people with "Restore pages?".
+      // A container stop kills Chrome; don't greet people with "Restore pages?".
+      // Accept-Language and navigator.languages follow the space's language
+      // (Chrome has no en-CA interface, so --lang alone would say en-GB).
       const prefs = join(browserProfile, "Default", "Preferences");
-      if (existsSync(prefs)) {
-        try {
-          const p = JSON.parse(readFileSync(prefs, "utf8"));
-          p.profile = { ...p.profile, exit_type: "Normal", exited_cleanly: true };
-          writeFileSync(prefs, JSON.stringify(p));
-        } catch {}
-      }
+      let p = {};
+      if (existsSync(prefs)) { try { p = JSON.parse(readFileSync(prefs, "utf8")); } catch { p = {}; } }
+      const langs = identity.acceptLanguages(identity.current().lang);
+      p.profile = { ...p.profile, exit_type: "Normal", exited_cleanly: true };
+      p.intl = { ...p.intl, accept_languages: langs, selected_languages: langs };
+      mkdirSync(join(browserProfile, "Default"), { recursive: true });
+      writeFileSync(prefs, JSON.stringify(p));
     },
   },
   { name: "editor", description: "Mousepad text editor", command: "mousepad", args: [] },
@@ -75,7 +74,7 @@ function loadCatalog() {
   return byName;
 }
 
-const env = () => ({ ...process.env, ...config.sessionEnv, GTK_MODULES: "gail:atk-bridge", NO_AT_BRIDGE: "0", GDK_SCALE: String(Math.max(1, Math.floor(Number(process.env.PADDOCK_SCALE ?? "1.5")))) });
+const env = () => ({ ...process.env, ...config.sessionEnv, TZ: identity.current().tz, GTK_MODULES: "gail:atk-bridge", NO_AT_BRIDGE: "0", GDK_SCALE: String(Math.max(1, Math.floor(Number(process.env.PADDOCK_SCALE ?? "1.5")))) });
 
 /** @type {Map<string, {proc: import('node:child_process').ChildProcess, started: number}>} */
 const running = new Map();
@@ -83,7 +82,7 @@ let stopping = false;
 
 function start(app, extraArgs = []) {
   app.before?.();
-  const proc = spawn(app.command, [...app.args, ...extraArgs], { env: env(), stdio: "ignore", detached: false });
+  const proc = spawn(app.command, [...app.args, ...(app.dynamicArgs?.() ?? []), ...extraArgs], { env: { ...env(), ...(app.env?.() ?? {}) }, stdio: "ignore", detached: false });
   running.set(app.name, { proc, started: Date.now() });
   state.log({ kind: "app.started", app: app.name, pid: proc.pid });
   proc.on("exit", (code, signal) => {
@@ -163,7 +162,17 @@ export const apps = {
       if (!r) { start(app); r = running.get(name); }
       await waitFor(() => cdp("/json/version"));
       let tab;
-      if (url) tab = await cdp(`/json/new?${encodeURIComponent(url)}`, "PUT");
+      if (url) {
+        tab = await cdp(`/json/new?${encodeURIComponent(url)}`, "PUT");
+        // Return once the page has its address and title: a tab bound by
+        // get_browser_state while still loading is one cua-driver later cannot
+        // prove the origin of, and it refuses to navigate it.
+        const loaded = await waitFor(async () => {
+          const t = (await cdp("/json/list")).find((x) => x.id === tab.id);
+          return t && t.url !== "about:blank" && t.title && t.title !== t.url ? t : null;
+        }, 10_000);
+        if (loaded) { tab = loaded; await new Promise((r) => setTimeout(r, 500)); }
+      }
       const windows = await waitFor(async () => { const w = await windowsOf(r.proc.pid); return w.length ? w : null; });
       return { app: name, pid: r.proc.pid, windows: windows ?? [], opened: tab ? { id: tab.id, title: tab.title, url: tab.url } : undefined, next: "browser_prepare with strategy {\"kind\":\"existing_profile\"}, then get_browser_state; your new tab is in its tab list" };
     }
@@ -182,6 +191,23 @@ export const apps = {
   async listBrowserCookieDomains() {
     const { cookies } = await browserCommand("Storage.getCookies", {});
     return [...new Set(cookies.map((c) => c.domain.replace(/^\./, "")))].sort();
+  },
+
+  /** Restart the shared browser (after `paddock set`); its tabs come back with the profile's session restore. */
+  async restartBrowser() {
+    const r = running.get("browser");
+    if (!r) return;
+    // Keep the open pages: a clean exit does not restore them.
+    const pages = (await cdp("/json/list").catch(() => [])).filter((t) => t.type === "page" && /^https?:/.test(t.url)).map((t) => t.url);
+    await new Promise((resolve) => {
+      r.proc.once("exit", resolve);
+      r.proc.kill("SIGTERM");
+      setTimeout(() => { try { r.proc.kill("SIGKILL"); } catch {} }, 8000);
+    });
+    // keepAlive starts it again; wait for its debugging port.
+    await waitFor(() => cdp("/json/version"), 30_000);
+    for (const url of pages) await cdp(`/json/new?${encodeURIComponent(url)}`, "PUT").catch(() => {});
+    return { reopened: pages.length };
   },
 
   stopAll() {
