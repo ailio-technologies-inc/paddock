@@ -51,7 +51,7 @@ work · watch · 1 agent
 
 ```sh
 curl -fsSL https://paddock.ailio.dev/install.sh | sh
-# or: npm install -g github:ailio-technologies-inc/paddock#v0.1.0
+# or: npm install -g github:ailio-technologies-inc/paddock#v0.2.0
 ```
 
 Needs Node 22+, Docker where spaces run, and ffmpeg where you watch. The
