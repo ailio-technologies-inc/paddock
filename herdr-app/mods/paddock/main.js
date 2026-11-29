@@ -175,6 +175,17 @@ export default class Paddock extends View {
     });
   }
 
+  makeCode(cx) {
+    const space = this.space;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await (await fetch(`${space.url}/_paddock/api/codes`, { method: "POST", headers: { authorization: `Bearer ${space.token}`, "content-type": "application/json", "x-paddock-agent": "person (Herdr)" }, body: "{}" })).json();
+        this.pairCode = { code: r.code, until: Date.now() + r.expiresIn * 1000, cmd: `paddock join ${space.name}@${new URL(space.url).host} --code ${r.code}` };
+      } catch { this.message = "could not make a pairing code"; }
+      cx.notify();
+    });
+  }
+
   togglePause(cx) {
     const paused = !!this.status?.paused;
     const space = this.space;
@@ -273,17 +284,25 @@ export default class Paddock extends View {
       .when(!!st?.paused, (el) => el.child(div().px(6).rounded(4).bg(t.raised).text_color(t.foreground).text_size(11).child(`paused by ${st.paused.by}`)))
       .child(div().flex_1().text_size(11).text_color(t.dim).truncate().child(this.message || (this.interact ? "Keys and clicks go to the desktop · ctrl-] to stop" : "")))
       .child(this.button("interact", this.interact ? "Interacting" : "Interact", this.interact, (_e, cx) => { this.interact = !this.interact; if (this.interact) this.h.focus(); cx.notify(); }, t))
+      .child(this.button("pair", "Pair agent", false, (_e, cx) => this.makeCode(cx), t))
       .child(this.button("pause", st?.paused ? "Resume agents" : "Pause agents", !!st?.paused, (_e, cx) => this.togglePause(cx), t));
 
     // Agents asking to join: compare the code they show, then let them in.
     const requests = (st?.pending ?? []).map((r) =>
       h_flex().id(`req-${r.id}`).w_full().px(10).py(6).gap(10).items_center().bg(t.raised).border_b(1).border_color(t.border)
-        .child(div().text_size(12).text_color(t.foreground).child(`${r.agent}${r.machine ? ` on ${r.machine}` : ""} wants to join`))
+        .child(div().text_size(12).text_color(t.foreground).child(`${r.agent}${r.machine ? ` on ${r.machine}` : ""}${r.from ? ` (${r.from})` : ""} wants to join`))
         .child(div().text_size(12).text_color(t.muted).child("code"))
         .child(div().text_size(15).font_semibold().text_color(t.foreground).child(r.code))
         .child(div().flex_1())
         .child(this.button(`ok-${r.id}`, "Approve", true, (_e, cx) => this.decide(r.id, true, cx), t))
         .child(this.button(`no-${r.id}`, "Deny", false, (_e, cx) => this.decide(r.id, false, cx), t)));
+
+    const code = this.pairCode && this.pairCode.until > Date.now() ? this.pairCode : null;
+    const codeBar = code ? h_flex().w_full().px(10).py(6).gap(10).items_center().bg(t.raised).border_b(1).border_color(t.border)
+      .child(div().text_size(12).text_color(t.muted).child("Pairing code"))
+      .child(div().text_size(15).font_semibold().text_color(t.foreground).child(`${code.code.slice(0, 3)} ${code.code.slice(3)}`))
+      .child(div().flex_1().text_size(11).text_color(t.dim).truncate().child(`one use, 5 min · ${code.cmd}`))
+      .child(this.button("code-x", "Hide", false, (_e, cx) => { this.pairCode = null; cx.notify(); }, t)) : null;
 
     const desk = div().id("desk").absolute().left(f.x).top(f.y).w(f.w).h(f.h)
       .on_mouse_down("left", (e, cx) => this.onMouse(e, true, cx))
@@ -296,6 +315,7 @@ export default class Paddock extends View {
     return v_flex().id("root").size_full().bg(t.canvas)
       .track_focus(this.h).on_key_down((e, cx) => this.onKey(e, cx))
       .child(header)
+      .when(!!codeBar, (el) => el.child(codeBar))
       .children(requests)
       .child(div().id("stage").flex_1().relative().overflow_hidden()
         .on_size_change((size, cx) => { this.box = size; cx.notify(); })

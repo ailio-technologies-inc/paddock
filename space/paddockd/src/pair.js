@@ -4,10 +4,13 @@
 //   id, a secret to poll with, and a 6-digit code. A person compares the code
 //   and approves it (space page, Herdr pane, `paddock approve`). The agent's
 //   next poll returns its own agent key, once.
-// - An invite (made by a person) approves a request at once: for agents that
-//   are spawned by script, e.g. a main agent starting one on another machine.
+// - Or a person makes a pairing code first (space page, Herdr pane, `paddock
+//   code`) and the agent joins with it. Codes are 6 digits, single use and
+//   valid for 5 minutes; 5 wrong guesses cancel every open code, so others on
+//   the same network cannot guess their way in.
+// Nothing joins without one of the two codes.
 // - Agent keys can use the agent tools (/mcp, status, notes, leases) but not
-//   the live view, raw input, pause, logins, invites or approvals. They are
+//   the live view, raw input, pause, logins, pairing codes or approvals. They are
 //   stored hashed and can be revoked.
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,7 +21,8 @@ import * as state from "./state.js";
 const REQUEST_TTL_MS = 10 * 60 * 1000;
 const MAX_PENDING = 20;
 const agentsFile = join(config.state, "agent-keys.json");
-const invitesFile = join(config.state, "invites.json");
+const CODE_TTL_MS = 5 * 60 * 1000;
+const MAX_WRONG = 5;
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const eq = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
@@ -28,17 +32,16 @@ const clean = (s, n = 64) => String(s ?? "").replace(/[^\w .@:+-]/g, "").slice(0
 
 /** @type {{id,name,machine,client,keyHash,created,lastSeen?}[]} */
 let keys = load(agentsFile);
-/** @type {{hash,uses,expires,agent?,created,by}[]} */
-let invites = load(invitesFile);
+/** Owner-made pairing codes, in memory only: a restart cancels them. @type {{hash,expires,agent?,by}[]} */
+let codes = [];
+let wrongGuesses = 0;
 /** @type {Map<string,{id,secretHash,code,agent,machine,client,created,status,key?}>} */
 const requests = new Map();
 
 function sweep() {
   const now = Date.now();
   for (const [id, r] of requests) if (now - r.created > REQUEST_TTL_MS) requests.delete(id);
-  const before = invites.length;
-  invites = invites.filter((i) => i.expires > now && i.uses > 0);
-  if (invites.length !== before) save(invitesFile, invites);
+  codes = codes.filter((c) => c.expires > now);
 }
 setInterval(sweep, 30_000).unref();
 
@@ -63,7 +66,7 @@ export function agentForKey(token) {
 export function publicPending() {
   sweep();
   return [...requests.values()].filter((r) => r.status === "pending")
-    .map(({ id, code, agent, machine, client, created }) => ({ id, code, agent, machine, client, created: new Date(created).toISOString() }));
+    .map(({ id, code, agent, machine, client, from, created }) => ({ id, code, agent, machine, client, from, created: new Date(created).toISOString() }));
 }
 
 export function listKeys() {
@@ -72,27 +75,39 @@ export function listKeys() {
 
 // ---- requests from agents (no token) ----------------------------------------------
 
-export function request({ agent, machine, client, invite }) {
+export function request({ agent, machine, client, code }, from) {
   sweep();
   const name = clean(agent) || "agent";
-  const req = { id: randomBytes(8).toString("hex"), code: String(randomInt(0, 1_000_000)).padStart(6, "0"), agent: name, machine: clean(machine), client: clean(client, 80), created: Date.now(), status: "pending" };
+  const req = { id: randomBytes(8).toString("hex"), code: String(randomInt(0, 1_000_000)).padStart(6, "0"), agent: name, machine: clean(machine), client: clean(client, 80), from: clean(from, 64), created: Date.now(), status: "pending" };
   const secret = randomBytes(24).toString("hex");
   req.secretHash = sha(secret);
 
-  if (invite) {
-    const h = sha(String(invite));
-    const inv = invites.find((i) => eq(i.hash, h) && i.expires > Date.now() && i.uses > 0);
-    if (!inv) return { error: "invite is not valid (wrong, used up or expired)", status: 403 };
-    inv.uses -= 1;
-    save(invitesFile, invites);
-    const { key, id } = issueKey(inv.agent ?? name, req.machine, req.client);
-    state.log({ kind: "pair.invited", agent: inv.agent ?? name, machine: req.machine, by: inv.by });
-    return { status: "approved", key, agent: inv.agent ?? name, keyId: id, space: config.space };
+  if (code !== undefined && code !== null && code !== "") {
+    const h = sha(String(code).replace(/\D/g, ""));
+    const c = codes.find((x) => eq(x.hash, h) && x.expires > Date.now());
+    if (!c) {
+      wrongGuesses += 1;
+      state.log({ kind: "pair.wrong-code", agent: name, machine: req.machine, from: req.from, attempt: wrongGuesses });
+      if (wrongGuesses >= MAX_WRONG) {
+        codes = [];
+        wrongGuesses = 0;
+        state.log({ kind: "pair.codes-cancelled", reason: `${MAX_WRONG} wrong codes` });
+        state.events.emit("pair", publicPending());
+      }
+      return { error: "that pairing code is wrong or has expired; ask for a new one", status: 403 };
+    }
+    codes = codes.filter((x) => x !== c); // single use
+    wrongGuesses = 0;
+    const who = c.agent ?? name;
+    const { key, id } = issueKey(who, req.machine, req.client);
+    state.log({ kind: "pair.code-used", agent: who, machine: req.machine, from: req.from, by: c.by });
+    state.events.emit("pair", publicPending());
+    return { status: "approved", key, agent: who, keyId: id, space: config.space };
   }
 
   if (publicPending().length >= MAX_PENDING) return { error: "too many pending requests; try again later", status: 429 };
   requests.set(req.id, req);
-  state.log({ kind: "pair.requested", agent: name, machine: req.machine, code: req.code });
+  state.log({ kind: "pair.requested", agent: name, machine: req.machine, from: req.from, code: req.code });
   state.events.emit("pair", publicPending());
   return { status: "pending", id: req.id, secret, code: req.code, space: config.space, expiresIn: REQUEST_TTL_MS / 1000 };
 }
@@ -126,12 +141,14 @@ export function decide(idOrCode, approve, by = "person") {
   return { ok: true, agent: r.agent, status: r.status };
 }
 
-export function createInvite({ uses = 1, ttl_s = 900, agent, by = "person" } = {}) {
-  const invite = `inv_${randomBytes(18).toString("hex")}`;
-  invites.push({ hash: sha(invite), uses: Math.max(1, Math.min(50, Number(uses) || 1)), expires: Date.now() + Math.max(60, Math.min(7 * 86400, Number(ttl_s) || 900)) * 1000, agent: agent ? clean(agent) : undefined, created: new Date().toISOString(), by });
-  save(invitesFile, invites);
-  state.log({ kind: "invite.created", agent: by, for: agent, uses, ttl_s });
-  return { invite, uses, ttl_s, space: config.space };
+/** A pairing code a person hands to an agent. Returns the code once; only its hash is kept. */
+export function createCode({ agent, by = "person" } = {}) {
+  sweep();
+  let code;
+  do code = String(randomInt(0, 1_000_000)).padStart(6, "0"); while (codes.some((c) => eq(c.hash, sha(code))));
+  codes.push({ hash: sha(code), expires: Date.now() + CODE_TTL_MS, agent: agent ? clean(agent) : undefined, by });
+  state.log({ kind: "pair.code-made", agent: by, for: agent });
+  return { code, expiresIn: CODE_TTL_MS / 1000, space: config.space };
 }
 
 export function revoke(id, by = "person") {

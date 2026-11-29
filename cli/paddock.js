@@ -91,6 +91,17 @@ function openUrl(u) {
 
 // ---- joining ------------------------------------------------------------------------
 
+/** Tailnet IP -> "host (owner)", to say who is really asking to join. */
+function tailnetNames() {
+  try {
+    const st = JSON.parse(execFileSync("tailscale", ["status", "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+    const users = st.User ?? {};
+    const out = {};
+    for (const n of [st.Self, ...Object.values(st.Peer ?? {})]) for (const ip of n?.TailscaleIPs ?? []) out[ip] = `${(n.HostName || ip)}${users[n.UserID]?.LoginName ? ` (${users[n.UserID].LoginName})` : n.Tags?.length ? ` (${n.Tags.join(",")})` : ""}`;
+    return out;
+  } catch { return {}; }
+}
+
 /** Spaces on the tailnet: every online peer (and this machine) on ports 7700-7703. */
 async function discover() {
   let st;
@@ -112,9 +123,9 @@ async function discover() {
   return (await Promise.all(probes)).filter(Boolean).filter((f) => !seen.has(f.space + f.url) && seen.add(f.space + f.url));
 }
 
-/** Ask a space to let this agent in; with an invite it is immediate, otherwise wait for a person. */
-async function pairWith(url, agent, invite) {
-  const body = { agent, machine: hostname().split(".")[0], client: `paddock-cli ${process.version}`, invite: invite || undefined };
+/** Ask a space to let this agent in: with a code a person made it is immediate; otherwise show our code and wait for approval. */
+async function pairWith(url, agent, code) {
+  const body = { agent, machine: hostname().split(".")[0], client: `paddock-cli ${process.version}`, code: code || undefined };
   const r = await fetch(`${url}/_paddock/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) die(j.error ?? `the space refused: ${r.status}`);
@@ -278,35 +289,39 @@ const commands = {
   async join(argv) {
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
       agent: { type: "string" }, client: { type: "string", default: "claude" }, scope: { type: "string", default: "user" },
-      invite: { type: "string" }, "no-client": { type: "boolean" },
+      code: { type: "string" }, "no-client": { type: "boolean" },
     } });
     const agent = values.agent ?? hostname().split(".")[0];
     const target = positionals[0];
     const reg = readRegistry();
     let name, url, key;
 
-    if (target?.startsWith("paddock://")) {
-      // An invite link from `paddock invite`: joins at once.
-      const u = new URL(target.replace(/^paddock:/, "http:"));
-      name = decodeURIComponent(u.pathname.replace(/^\//, "")) || "space";
-      url = `http://${u.host}`;
-      key = await pairWith(url, agent, u.searchParams.get("invite") ?? values.invite);
+    // Every join goes through a pairing code: one a person made (--code), or
+    // one this agent shows and a person approves.
+    const at = target?.match(/^([a-z0-9-]+)@([\w.-]+(?::\d+)?)$/); // space@host[:port]
+    if (at) {
+      name = at[1]; url = `http://${at[2].includes(":") ? at[2] : `${at[2]}:7700`}`;
+      key = await pairWith(url, agent, values.code);
     } else if (target && reg.spaces[target]) {
       const s = { name: target, ...reg.spaces[target] };
       name = target; url = s.url;
-      if (s.role === "agent") key = s.token;
+      if (s.role === "agent" && !values.code) key = s.token;
+      else if (s.role === "agent") key = await pairWith(url, agent, values.code);
       else {
-        // We hold the space token: mint this agent its own key with a one-use invite.
-        const inv = await call(s, "/_paddock/api/invites", { method: "POST", body: JSON.stringify({ uses: 1, ttl_s: 120, agent }) });
-        key = await pairWith(url, agent, inv.invite);
+        // You own this space: make a code and pair with it, the same way
+        // another machine would.
+        const c = values.code ? { code: values.code } : await call(s, "/_paddock/api/codes", { method: "POST", body: JSON.stringify({ agent }) });
+        if (!values.code) console.error(`pairing ${agent} with ${name} using code ${c.code}`);
+        key = await pairWith(url, agent, c.code);
       }
     } else {
-      // Find spaces on the tailnet and ask to join one.
+      // Find spaces on the tailnet. Others may run spaces there too, so the
+      // space's owner still has to give or approve a code.
       const found = (await discover()).filter((f) => !target || f.space === target);
-      if (!found.length) die(target ? `no space named ${target} found on your tailnet` : "no paddock spaces found on your tailnet. Is one running with --tailnet?");
-      if (found.length > 1) die(`several spaces found; say which:\n${found.map((f) => `  paddock join ${f.space}    (${f.url})`).join("\n")}`);
+      if (!found.length) die(target ? `no space named ${target} found on your tailnet (try ${target}@<host>)` : "no paddock spaces found on your tailnet. Is one running with --tailnet?");
+      if (found.length > 1) die(`several spaces found; say which:\n${found.map((f) => `  paddock join ${f.space}@${new URL(f.url).host}    (on ${f.host})`).join("\n")}`);
       name = found[0].space; url = found[0].url;
-      key = await pairWith(url, agent, values.invite);
+      key = await pairWith(url, agent, values.code);
     }
 
     if (!reg.spaces[name] || reg.spaces[name].role === "agent") {
@@ -317,26 +332,22 @@ const commands = {
     configureClient(values.client, values.scope, name, url, key);
   },
 
-  async invite(argv) {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
-      uses: { type: "string", default: "1" }, ttl: { type: "string", default: "15m" }, agent: { type: "string" },
-    } });
-    const s = space(positionals[0] ?? die("usage: paddock invite <space> [--uses N] [--ttl 15m] [--agent NAME]"));
-    if (s.role === "agent") die(`you joined ${s.name} as an agent; only its owner can invite.`);
-    if (isLoopback(s.url)) die(`${s.name} listens on this machine only, so an invite would not work elsewhere. Use \`paddock up ${s.name} --tailnet\`.`);
-    const ttl = String(values.ttl).match(/^(\d+)([smhd]?)$/) ?? die("--ttl like 90s, 15m, 2h or 1d");
-    const ttl_s = Number(ttl[1]) * ({ s: 1, m: 60, h: 3600, d: 86400 }[ttl[2] || "s"]);
-    const r = await call(s, "/_paddock/api/invites", { method: "POST", body: JSON.stringify({ uses: Number(values.uses), ttl_s, agent: values.agent }) });
+  async code(argv) {
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { agent: { type: "string" } } });
+    const s = space(positionals[0] ?? die("usage: paddock code <space> [--agent NAME]"));
+    if (s.role === "agent") die(`you joined ${s.name} as an agent; only its owner can make pairing codes.`);
+    const r = await call(s, "/_paddock/api/codes", { method: "POST", body: JSON.stringify({ agent: values.agent }) });
     const host = new URL(s.url).host;
-    console.error(`Invite for ${s.name}: ${r.uses} use${r.uses === 1 ? "" : "s"}, valid ${values.ttl}. Whoever runs it joins as an agent (not with your space token).`);
-    console.log(`paddock join 'paddock://${host}/${encodeURIComponent(s.name)}?invite=${r.invite}'${values.agent ? "" : " --agent <name>"}`);
+    console.error(`Pairing code for ${s.name}: ${r.code.slice(0, 3)} ${r.code.slice(3)}  (one use, ${Math.round(r.expiresIn / 60)} minutes)`);
+    console.log(`paddock join ${s.name}@${host} --code ${r.code}${values.agent ? ` --agent ${values.agent}` : ""}`);
   },
 
   async requests(argv) {
     const s = space(argv[0] ?? die("usage: paddock requests <space>"));
     const { pending } = await call(s, "/_paddock/api/pair");
     if (!pending.length) return console.log(`nobody is waiting to join ${s.name}`);
-    for (const r of pending) console.log(`${r.code}  ${r.agent}${r.machine ? ` on ${r.machine}` : ""}${r.client ? ` (${r.client})` : ""}   paddock approve ${s.name} ${r.code}`);
+    const names = tailnetNames();
+    for (const r of pending) console.log(`${r.code}  ${r.agent}${r.machine ? ` on ${r.machine}` : ""}${r.from ? ` from ${names[r.from] ?? r.from}` : ""}${r.client ? ` (${r.client})` : ""}   paddock approve ${s.name} ${r.code}`);
   },
 
   async approve(argv) { await decideCli(argv, true); },
@@ -487,9 +498,10 @@ const commands = {
   paddock ls                            spaces this machine knows, with agents and leases
   paddock open <space>                  watch and take over in your browser
   paddock discover                      spaces on your tailnet
-  paddock join [space|invite link]      connect an agent: finds the space, asks to join, sets up
-                                        Claude Code (--client codex|json, --agent NAME, --no-client)
-  paddock invite <space> [--uses N]     a link that joins an agent at once (for spawned agents)
+  paddock join [space|space@host]       connect an agent. Always with a pairing code: --code from the
+                                        owner, or show one for the owner to approve. Sets up Claude Code
+                                        (--client codex|json, --agent NAME, --no-client)
+  paddock code <space> [--agent NAME]   a one-use pairing code (5 min) and the join command for it
   paddock requests|approve|deny <space> agents waiting to join; let them in or not
   paddock agents <space>                agent keys    paddock revoke <space> <key|name>
   paddock share <space>                 the owner command for another person's machine (space token)

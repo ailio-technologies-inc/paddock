@@ -55,8 +55,10 @@ export function pageHtml(space) {
   <aside>
     <header>
       <h1>${name} <small>paddock space</small></h1>
+      <button id="pair" title="Make a 6-digit code an agent can join with (one use, 5 minutes)">Pair agent</button>
       <button id="pause" title="Stop agent input so you can take over. Their reads keep working.">Pause agents</button>
     </header>
+    <section id="code-box" style="display:none"><h2>Pairing code</h2><div><span class="code" id="code"></span> <span class="dim" id="code-hint"></span></div></section>
     <section id="requests-box" style="display:none"><h2>Wants to join</h2><ul id="requests"></ul></section>
     <section><h2>Agents</h2><ul id="agents"></ul></section>
     <section><h2>Leases</h2><ul id="leases"></ul></section>
@@ -108,10 +110,13 @@ function describe(e) {
     case "lease.expired": return "lease expired on " + e.resource;
     case "space.paused": return "paused agents" + (e.reason ? " — " + e.reason : "");
     case "space.resumed": return "resumed agents";
-    case "pair.requested": return "asks to join" + (e.machine ? " from " + e.machine : "") + " (code " + e.code + ")";
+    case "pair.requested": return "asks to join" + (e.machine ? " from " + e.machine : "") + (e.from ? " (" + e.from + ")" : "") + ", code " + e.code;
     case "pair.approved": return "was let in by " + e.by;
     case "pair.denied": return "was turned away by " + e.by;
-    case "pair.invited": return "joined with an invite" + (e.machine ? " from " + e.machine : "");
+    case "pair.code-used": return "joined with a pairing code" + (e.machine ? " from " + e.machine : "") + (e.from ? " (" + e.from + ")" : "");
+    case "pair.code-made": return "made a pairing code" + (e.for ? " for " + e.for : "");
+    case "pair.wrong-code": return "tried a wrong pairing code" + (e.from ? " from " + e.from : "") + " (" + e.attempt + ")";
+    case "pair.codes-cancelled": return "all pairing codes cancelled: " + e.reason;
     case "agent.key.revoked": return "key revoked by " + e.by;
     case "logins.imported": return "imported logins for " + (e.sites ?? []).join(", ");
     case "app.open": return "opened " + e.app + (e.url ? " " + e.url : "");
@@ -131,7 +136,7 @@ function renderRequests(rs) {
   $("requests-box").style.display = rs.length ? "block" : "none";
   list("requests", rs, "", (r) => {
     const li = el("li");
-    const who = el("span", null, r.agent + (r.machine ? " on " + r.machine : ""));
+    const who = el("span", null, r.agent + (r.machine ? " on " + r.machine : "") + (r.from ? " · " + r.from : ""));
     const ok = el("button", "ok", "Approve"), no = el("button", null, "Deny");
     ok.onclick = () => decide(r.id, "approve"); no.onclick = () => decide(r.id, "deny");
     li.append(who, el("span", "dim", "code"), el("span", "code", r.code), ok, no);
@@ -146,6 +151,13 @@ async function refresh() {
   const s = await fetch("/_paddock/api/status").then((r) => r.json());
   renderAgents(s.agents); renderLeases(s.leases); renderPause(s.paused); renderRequests(s.pending ?? []);
 }
+$("pair").onclick = async () => {
+  const r = await fetch("/_paddock/api/codes", { method:"POST", headers:{ "content-type":"application/json" }, body:"{}" }).then((x) => x.json());
+  $("code-box").style.display = "block";
+  $("code").textContent = r.code.slice(0, 3) + " " + r.code.slice(3);
+  $("code-hint").textContent = "one use, 5 min · on the agent's machine: paddock join " + r.space + " --code " + r.code;
+  setTimeout(() => { $("code-box").style.display = "none"; }, r.expiresIn * 1000);
+};
 $("pause").onclick = async () => {
   await fetch(paused ? "/_paddock/api/resume" : "/_paddock/api/pause", { method:"POST", headers:{ "content-type":"application/json" }, body: JSON.stringify({ by:"person" }) });
   refresh();

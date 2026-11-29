@@ -151,16 +151,16 @@ async function api(req, res, url, who) {
     return json(res, 200, { ...r, sites });
   }
   if (req.method === "GET" && p === "/cookies/domains") return json(res, 200, { domains: await apps.listBrowserCookieDomains() });
-  // Joining: pending requests, approvals, invites and agent keys.
+  // Joining: pending requests, approvals, pairing codes and agent keys.
   if (req.method === "GET" && p === "/pair") return json(res, 200, { pending: pair.publicPending() });
   let m;
   if (req.method === "POST" && (m = p.match(/^\/pair\/([^/]+)\/(approve|deny)$/))) {
     const r = pair.decide(decodeURIComponent(m[1]), m[2] === "approve", by);
     return json(res, r.ok ? 200 : 404, r);
   }
-  if (req.method === "POST" && p === "/invites") {
+  if (req.method === "POST" && p === "/codes") {
     const b = await readJson(req);
-    return json(res, 200, pair.createInvite({ ...b, by }));
+    return json(res, 200, pair.createCode({ agent: b.agent, by }));
   }
   if (req.method === "GET" && p === "/agents") return json(res, 200, { keys: pair.listKeys() });
   if (req.method === "DELETE" && (m = p.match(/^\/agents\/([^/]+)$/))) {
@@ -177,10 +177,11 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://space");
   try {
     if (url.pathname === "/_paddock/healthz") return json(res, 200, { ok: true, space: config.space, paddock: 1, pairing: true });
-    // Asking to join needs no token: that is the point. Approval needs one.
+    // Asking to join needs no token, but always a pairing code: either one the agent shows and a
+    // person approves, or one a person made and gave the agent.
     if (url.pathname === "/_paddock/pair" && req.method === "POST") {
       const b = await readJson(req).catch(() => ({}));
-      const r = pair.request(b);
+      const r = pair.request(b, req.socket.remoteAddress?.replace(/^::ffff:/, ""));
       return json(res, r.error ? r.status : 200, r);
     }
     let pm;
