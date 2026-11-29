@@ -1,0 +1,11 @@
+paddock
+Copyright 2026 Ailio Technologies Inc.
+
+space/seccomp-chromium.json is Docker's default seccomp profile
+(github.com/moby/profiles, Apache License 2.0) with one added rule that
+allows the namespace syscalls Chrome's sandbox needs.
+
+Spaces run third-party software with their own licenses, installed when the
+image is built: screen-relay (Apache-2.0; its engine links x264, GPL-2.0-or-
+later), cua-driver (see its release), Google Chrome (Google's terms), XFCE
+and Debian packages.

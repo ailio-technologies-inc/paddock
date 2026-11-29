@@ -29,14 +29,19 @@ const builtin = [
       "--password-store=basic",
       "--start-maximized",
       "--hide-crash-restore-bubble",
-      // No GPU in a space: render WebGL (maps, canvases) in software.
+      // No GPU in a space. Composite pages with Chrome's own software
+      // compositor (much faster than an emulated GPU), and render WebGL
+      // (maps, canvases) with SwiftShader.
+      "--disable-gpu-compositing",
       "--use-angle=swiftshader",
       "--enable-unsafe-swiftshader",
       "--ignore-gpu-blocklist",
-      `--force-device-scale-factor=${process.env.PADDOCK_SCALE ?? "1"}`,
+      `--force-device-scale-factor=${process.env.PADDOCK_SCALE ?? "1.5"}`,
       // Without a GPU every animated scroll step is drawn in software; jump
       // straight to the new position instead.
       "--disable-smooth-scrolling",
+      // Extra flags for experiments, e.g. PADDOCK_BROWSER_ARGS="--disable-gpu-compositing".
+      ...(process.env.PADDOCK_BROWSER_ARGS ?? "").split(/\s+/).filter(Boolean),
     ],
     autostart: true,
     keepAlive: true,
@@ -70,7 +75,7 @@ function loadCatalog() {
   return byName;
 }
 
-const env = () => ({ ...process.env, ...config.sessionEnv, GTK_MODULES: "gail:atk-bridge", NO_AT_BRIDGE: "0", GDK_SCALE: String(Math.max(1, Math.floor(Number(process.env.PADDOCK_SCALE ?? "1")))) });
+const env = () => ({ ...process.env, ...config.sessionEnv, GTK_MODULES: "gail:atk-bridge", NO_AT_BRIDGE: "0", GDK_SCALE: String(Math.max(1, Math.floor(Number(process.env.PADDOCK_SCALE ?? "1.5")))) });
 
 /** @type {Map<string, {proc: import('node:child_process').ChildProcess, started: number}>} */
 const running = new Map();

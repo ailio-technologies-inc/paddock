@@ -195,6 +195,7 @@ const commands = {
         "-e", `PADDOCK_SPACE=${name}`,
         ...(values.resolution ? ["-e", `PADDOCK_RESOLUTION=${values.resolution}`] : []),
         ...(values.scale ? ["-e", `PADDOCK_SCALE=${values.scale}`] : []),
+        ...(process.env.PADDOCK_BROWSER_ARGS ? ["-e", `PADDOCK_BROWSER_ARGS=${process.env.PADDOCK_BROWSER_ARGS}`] : []),
         "-p", `${bind}:${port}:7700`,
         "-v", `${container}-data:/data`,
         values.image ?? DEFAULT_IMAGE]);

@@ -24,11 +24,12 @@ eval "$(dbus-launch --sh-syntax)"
 export DBUS_SESSION_BUS_ADDRESS
 export GTK_MODULES=gail:atk-bridge NO_AT_BRIDGE=0 ACCESSIBILITY_ENABLED=1
 
-# 1600x1000 at 1x by default. Without a GPU, Chrome draws every pixel in
-# software: at 2x (2880x1800) a scroll ran at 4-8 fps, at 1x about 45 fps.
-# Sharper, slower: paddock up <space> --resolution 2400x1500 --scale 1.5.
-export PADDOCK_SCALE="${PADDOCK_SCALE:-1}"
-export SCREEN_RELAY_RESOLUTION="${PADDOCK_RESOLUTION:-1600x1000}"
+# 2400x1500 at 1.5x by default: pages lay out like 1600x1000 but images and
+# text stay sharp on Retina viewers. Without a GPU, measured while scrolling:
+# 1x ~45 fps but soft, 1.5x ~25 fps, 2x ~9 fps. Lighter: --resolution
+# 1600x1000 --scale 1.
+export PADDOCK_SCALE="${PADDOCK_SCALE:-1.5}"
+export SCREEN_RELAY_RESOLUTION="${PADDOCK_RESOLUTION:-2400x1500}"
 screen-relay up -d --json > "$PADDOCK_RUN/relay-up.json"
 
 # Adopt the desktop session's environment (display, X authority, its D-Bus and
