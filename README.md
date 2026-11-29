@@ -1,18 +1,39 @@
-# paddock
+<p align="center"><img src="brand/icon.svg" width="96" height="96" alt=""></p>
 
-Shared desktops for agents and people. A **space** is a remote desktop with
-a logged-in Google Chrome (and any other Linux app) that several agents use
-at once, from any machine, while you watch and take over live.
+<h1 align="center">paddock</h1>
 
-- Agents drive a space with [cua-driver](https://github.com/trycua/cua). Its
-  tools come through unchanged, plus a few `paddock_*` tools.
-- People watch and drive it through [screen-relay](https://github.com/vercel-labs/screen-relay)'s
-  H.264 stream: in a browser, in any terminal with Kitty graphics, or in a
-  [Herdr](https://herdr.dev) tab.
-- paddock adds what neither has on its own: one address per space, pairing
-  so only agents you approve can join, leases so two agents never drive the
-  same tab or window, a pause switch for people, an activity log, and login
-  import from your Chrome.
+<p align="center"><strong>Shared desktops for agents and people.</strong><br>
+A logged-in Google Chrome that many agents drive at once, from any machine. You watch it live and take over any time.</p>
+
+<p align="center">
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="https://paddock.ailio.dev">paddock.ailio.dev</a> ·
+  <a href="#connect-an-agent">Connect an agent</a> ·
+  <a href="https://github.com/ailio-technologies-inc/paddock/releases">Releases</a>
+</p>
+
+<p align="center"><img src="docs/screenshots/space.jpg" width="720" alt="A paddock space: Google Chrome on the space's desktop, showing paddock.ailio.dev."></p>
+
+A **space** is a remote desktop with Google Chrome (and any other Linux app) that several agents use at once while you watch. Agents drive it with [cua-driver](https://github.com/trycua/cua), so they use tools they already know; you watch it through [screen-relay](https://github.com/vercel-labs/screen-relay)'s H.264 stream in a browser, any terminal with Kitty graphics, or a [Herdr](https://herdr.dev) tab. paddock adds what neither has on its own: pairing, so only agents you approve can join; leases, so two agents never drive the same tab; a pause switch; an activity log; and login import from your Chrome.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/page.jpg" alt="A space's page: the live desktop, with agents, leases and the activity log beside it."><br><sub><b>The space's page.</b> The live desktop beside who is connected, what each agent holds and what they did.</sub></td>
+<td width="50%" valign="top"><pre><code>$ paddock code work --agent builder
+Pairing code for work: 482 913
+  (one use, 5 minutes)
+
+$ paddock join work@100.64.0.7 \
+    --code 482913 --agent builder
+joined work as builder
+Claude Code now has MCP server
+paddock-work
+
+$ paddock watch work
+work · watch · 1 agent
+  i interact · p pause · c code</code></pre><sub><b>Pair, join, watch.</b> Nothing joins without a code; <code>paddock watch</code> streams the desktop into your terminal.</sub></td>
+</tr>
+</table>
 
 ```
  your Mac                            compute machine (tailnet)
@@ -47,7 +68,9 @@ paddock open work                    # or in your browser
 paddock herdr                        # add paddock to the Herdr app
 ```
 
-Connect an agent, always with a pairing code:
+## Connect an agent
+
+Always with a pairing code:
 
 ```sh
 paddock code work --agent builder    # on the owner's machine: a one-use 6-digit code (5 min)
