@@ -1,0 +1,34 @@
+# paddock
+
+> paddock runs shared desktops for agents and people. A space is a Linux desktop in a container with a logged-in Google Chrome that several AI agents drive at once, each in its own tab, while a person watches it live and can take over at any time. Agents connect over MCP and act through cua-driver; the person watches an H.264 stream in a browser, a Kitty-graphics terminal or a Herdr tab.
+
+paddock is made by Ailio Technologies Inc. (https://ailio.ca) and is open source under Apache-2.0. It is a prototype (v0.1.0), validated on arm64 and amd64 Linux.
+
+## Set up for a user (agents: start here)
+
+1. Install the CLI on the user's machine: `curl -fsSL https://paddock.ailio.dev/install.sh | sh` (or `npm install -g github:ailio-technologies-inc/paddock#v0.1.0`). It needs Node 22 or newer, Docker on the machine that runs spaces, and ffmpeg where the user watches.
+2. Start a space on a Linux machine on the user's tailnet: `paddock up work --tailnet`. It binds to loopback, or to the tailnet address with `--tailnet`; never publish a space on a public interface.
+3. Pair each agent with a one-time code. The owner runs `paddock code work --agent builder` (a 6-digit code, one use, 5 minutes); the agent's machine runs `paddock join work@<tailnet address> --code <code> --agent builder`, which sets up the MCP server for Claude Code, Codex or another MCP client. Without a code, `paddock join` shows one and waits for the owner to approve it.
+4. Watch: `paddock watch work` (terminal, press `i` to interact, `p` to pause agents) or `paddock open work` (browser). `paddock herdr` adds it to the Herdr app.
+
+Never import the user's logins (`paddock logins`) without asking: every agent in the space can then act as the user on those sites.
+
+## How agents share a space
+
+- Pairing: nothing joins without a code the owner made or approved. Each agent gets its own revocable key that can use the agent tools only, not the live view, raw input, pause, logins or approvals.
+- Tabs in parallel: acting on a browser tab leases it for 2 minutes (renewed while working); another agent is refused and told who holds it.
+- Other apps take turns: acting on a window leases that window. `paddock_lease` holds things longer.
+- People come first: pausing refuses every agent input until the person resumes.
+- Everything is logged, with typed text reduced to its length.
+
+## Links
+
+- [Home](https://paddock.ailio.dev/): what paddock is and how a space works
+- [Source and README](https://github.com/ailio-technologies-inc/paddock)
+- [Releases](https://github.com/ailio-technologies-inc/paddock/releases)
+- [Install script](https://paddock.ailio.dev/install.sh)
+- [Full text for agents](https://paddock.ailio.dev/llms-full.txt): this file and the whole README
+
+## Other Ailio tools
+
+- [ailio.dev](https://ailio.dev/llms.txt): every open-source tool from Ailio (agentferry, gitgate, Dagpeek, Tailfuse, paddock)
