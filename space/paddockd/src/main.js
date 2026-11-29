@@ -127,7 +127,8 @@ async function api(req, res, url) {
     const b = await readJson(req);
     if (!Array.isArray(b.cookies)) return json(res, 400, { error: "cookies must be an array of CDP Network.CookieParam" });
     const r = await apps.setBrowserCookies(b.cookies);
-    const sites = [...new Set(b.cookies.map((c) => String(c.domain ?? "").replace(/^\./, "")))].sort();
+    const siteOf = (c) => { if (c.domain) return String(c.domain).replace(/^\./, ""); try { return new URL(c.url).hostname; } catch { return "?"; } };
+    const sites = [...new Set(b.cookies.map(siteOf))].sort();
     state.log({ kind: "logins.imported", agent: by, sites, count: b.cookies.length });
     return json(res, 200, { ...r, sites });
   }
