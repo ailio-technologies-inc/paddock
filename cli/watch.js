@@ -60,8 +60,9 @@ export async function watch(space, { call }) {
   // The stream sends frames only when the screen changes, so the last one is
   // kept and drawn again after anything that clears the terminal (a resize).
   let last = null; // the newest full frame, kept to redraw after a clear
-  // Frames are drawn at 1:1 pixels (the stream is scaled to the pane's pixel
-  // width), so they are sharp and patches line up exactly with terminal cells.
+  // Frames arrive at the desktop's own size (never upscaled: upscaled frames
+  // barely compress) and Herdr scales them to fit the pane (c/r cells).
+  // Patches are snapped to that scaled cell grid, so they line up.
   //
   // Full frames are double-buffered: each is a new image above the previous
   // one (z rises) and an image is deleted two frames later, because Herdr
@@ -94,10 +95,11 @@ export async function watch(space, { call }) {
   const fullFrame = (rgb, w, h, low = false) => {
     const id = 1 + (frameNo % FULL_IDS), stale = 1 + ((frameNo + 1) % FULL_IDS);
     let o, bytes;
+    const cells = { c: place.cols, r: place.rows };
     if (low) {
       const hr = half(rgb, w, h);
-      ({ o, bytes } = sendImage(hr.buf, hr.w, hr.h, id, 1, 1, { c: Math.round(w / cell.w), r: Math.round(h / cell.h) }));
-    } else ({ o, bytes } = sendImage(rgb, w, h, id, 1, 1));
+      ({ o, bytes } = sendImage(hr.buf, hr.w, hr.h, id, 1, 1, cells));
+    } else ({ o, bytes } = sendImage(rgb, w, h, id, 1, 1, cells));
     if (frameNo >= 2) o += esc(`a=d,d=I,i=${stale},q=2`);
     for (const pid of patches) o += esc(`a=d,d=I,i=${pid},q=2`); // the new frame covers them
     patches = [];
@@ -120,13 +122,16 @@ export async function watch(space, { call }) {
       let b = row - 1; while (b > a && rgb[o + b] === prev[o + b]) b--;
       left = Math.min(left, Math.floor(a / 3)); right = Math.max(right, Math.floor(b / 3));
     }
-    const x0 = Math.floor(left / cell.w) * cell.w, y0 = Math.floor(top / cell.h) * cell.h;
-    const x1 = Math.min(w, Math.ceil((right + 1) / cell.w) * cell.w), y1 = Math.min(h, Math.ceil((bottom + 1) / cell.h) * cell.h);
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    // Snap to the cells the frame is drawn across: cell i starts at source pixel round(i * k).
+    const kx = w / place.cols, ky = h / place.rows;
+    const c0 = Math.floor(left / kx), c1 = Math.min(place.cols, Math.ceil((right + 1) / kx));
+    const r0 = Math.floor(top / ky), r1 = Math.min(place.rows, Math.ceil((bottom + 1) / ky));
+    const x0 = Math.round(c0 * kx), x1 = Math.min(w, Math.round(c1 * kx));
+    const y0 = Math.round(r0 * ky), y1 = Math.min(h, Math.round(r1 * ky));
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, col: c0, row: r0, cols: c1 - c0, rows: r1 - r0 };
   };
   const draw = (rgb, w, h) => {
-    if (w !== desk.w || h !== desk.h) { desk = { w, h }; prev = null; }
-    place = { cols: w / cell.w, rows: h / cell.h }; // drawn 1:1, so this is where clicks land
+    if (w !== desk.w || h !== desk.h) { desk = { w, h }; layout(); prev = null; }
     let bytes, kind;
     const r = prev && patches.length < MAX_PATCHES ? changed(rgb, w, h) : undefined;
     if (r === null) return; // nothing changed
@@ -147,7 +152,7 @@ export async function watch(space, { call }) {
         rgb.copy(prev, src, src, src + r.w * 3);
       }
       const id = PATCH_BASE + (patchNo++ % 1000);
-      const sent = sendImage(crop, r.w, r.h, id, r.y / cell.h + 1, r.x / cell.w + 1);
+      const sent = sendImage(crop, r.w, r.h, id, r.row + 1, r.col + 1, { c: r.cols, r: r.rows });
       out.write(sent.o);
       patches.push(id);
       bytes = sent.bytes; kind = `patch ${r.w}x${r.h}`;
@@ -172,12 +177,12 @@ export async function watch(space, { call }) {
   const restartStream = () => { const old = stream; stream = null; old?.close(); };
   const startStream = () => {
     // Frames as wide as the image is drawn, at the terminal's pixel density.
-    // 1:1 pixels: as wide as the pane in pixels, and no taller than it.
-    const paneW = (out.columns || 80) * cell.w, paneH = Math.max(1, (out.rows || 24) - 1) * cell.h;
-    const maxWidth = Number(process.env.PADDOCK_WATCH_WIDTH) || Math.max(320, Math.min(paneW, Math.floor((paneH * desk.w) / desk.h)));
+    // Never wider than the pane in pixels (a bigger desktop is scaled down).
+    const paneW = (out.columns || 80) * cell.w;
+    const maxWidth = Number(process.env.PADDOCK_WATCH_WIDTH) || Math.max(320, paneW);
     debug("stream", `maxWidth=${maxWidth}`);
     streamControl = mode === "interact";
-    const mine = openStream(space, { maxWidth, upscale: true, control: streamControl, onFrame, onClose: (err) => {
+    const mine = openStream(space, { maxWidth, control: streamControl, onFrame, onClose: (err) => {
       debug("closed", err?.message ?? "");
       if (err) message = err.message;
       if (quitting) return;
@@ -306,7 +311,7 @@ export async function watch(space, { call }) {
   });
 
   // A new pane size needs frames of a new pixel size: reconnect the stream.
-  out.on("resize", () => { out.write("\x1b[2J"); statusLine(); restartStream(); });
+  out.on("resize", () => { out.write("\x1b[2J"); layout(); statusLine(); restartStream(); });
   process.on("SIGTERM", quit);
   process.on("SIGINT", quit);
   // Alternate screen: terminals send wheel and trackpad scrolling to a
