@@ -135,15 +135,7 @@ export async function watch(space, { call }) {
     let bytes, kind;
     const r = prev && patches.length < MAX_PATCHES ? changed(rgb, w, h) : undefined;
     if (r === null) return; // nothing changed
-    if (!r || r.w * r.h > w * h * 0.4) {
-      // Moving (another big change within 300 ms): half resolution now, and a
-      // sharp frame once it settles.
-      const moving = Date.now() - lastFull < 300;
-      bytes = fullFrame(rgb, w, h, moving); kind = moving ? "full-low" : "full"; frameNo++;
-      lastFull = Date.now();
-      clearTimeout(refine);
-      if (moving) refine = setTimeout(() => { if (last) { fullFrame(last.rgb, last.w, last.h); frameNo++; debug("draw", "refine"); } }, 200);
-    }
+    if (!r || r.w * r.h > w * h * 0.4) { bytes = fullFrame(rgb, w, h); kind = "full"; frameNo++; }
     else {
       const crop = Buffer.alloc(r.w * r.h * 3);
       for (let y = 0; y < r.h; y++) {
