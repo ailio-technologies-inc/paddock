@@ -179,6 +179,7 @@
   .closing .close__word { line-height: 1.05; padding-top: .12em; overflow: visible; }
   .close-name { font: 400 clamp(80px, 16vw, 240px)/1 var(--font-display); letter-spacing: -.05em; }
 </style>
+<link rel="stylesheet" href="css/setup.css">
 </head>
 <body>
 <header class="nav">
@@ -228,7 +229,9 @@
       <div class="span-4 hero-copy">
         <h1 id="hero-h"><span class="hl">Shared desktops</span> for agents and people</h1>
         <p class="hero__lead">A logged-in Google Chrome that many agents drive at once, from any machine. You watch it live, and take over whenever you want.</p>
-        <div class="btn-row"><a class="btn btn--primary" href="#install">Install paddock<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a></div>
+        <div class="btn-row"><a class="btn btn--primary" href="#install">Install paddock<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a><div class="setup-split" id="setup-split"><button class="btn btn--secondary setup-split__main" type="button" id="ai-setup" aria-describedby="ai-setup-note"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span>Set up with AI</span></button><button class="btn btn--secondary setup-split__toggle" type="button" id="setup-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="setup-menu" aria-label="More ways to set up"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="setup-split__menu" id="setup-menu" role="menu" hidden><button type="button" role="menuitem" data-setup="ai"><strong>Set up with AI</strong><span>Copy a prompt for Claude, ChatGPT or Cursor</span></button><a role="menuitem" href="#install"><strong>Set up manually</strong><span>Install, start a space and pair an agent, step by step</span></a><button type="button" role="menuitem" data-copy="curl -fsSL https://paddock.ailio.dev/install.sh | sh" data-done="Install command copied. Paste it into a terminal."><strong>Copy the install command</strong><span><code>curl -fsSL https://paddock.ailio.dev/install.sh | sh</code></span></button><button type="button" role="menuitem" data-copy="npm install -g github:ailio-technologies-inc/paddock#v0.1.0" data-done="npm command copied. It needs Node 22 or newer."><strong>Copy the npm command</strong><span><code>npm install -g github:ailio-technologies-inc/paddock#v0.1.0</code></span></button></div></div></div>
+        <p class="hero__note" id="ai-setup-note" role="status">Copies a setup prompt for Claude, ChatGPT or Cursor.</p>
+        <textarea class="ai-prompt" id="ai-prompt" readonly hidden aria-label="paddock setup prompt">Fetch and follow the instructions to set me up with paddock from https://paddock.ailio.dev/llms.txt</textarea>
       </div>
       <div class="ly-collage span-7 start-6" role="img" aria-label="A paddock space's Chrome in split view: the agent builder fills in an order in one tab while the agent tester runs a component's tests in the other, and you watch on a local dev site, a terminal where an agent joins with a pairing code, and the paddock badge">
         <div class="ly-collage__set is-on">
@@ -397,6 +400,7 @@
 </footer>
 
 <script type="module" src="assets/system.js"></script>
+<script type="module" src="js/setup.js"></script>
 <script type="module" src="js/space-demo.js"></script>
 <script type="module" src="assets/motion/motion.js"></script>
 <script type="module" src="assets/layout/layout.js"></script>
