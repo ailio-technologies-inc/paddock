@@ -6,12 +6,13 @@
 // Watch mode:   i interact · p pause/resume agents · c pairing code
 //               a approve / d deny the oldest join request · b browser view · q quit
 // Interact mode: every key, click and scroll goes to the desktop; Ctrl-] stops.
-import { writeFileSync, rmSync } from "node:fs";
-import { tmpdir, hostname } from "node:os";
-import { join } from "node:path";
+import { appendFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { deflateSync } from "node:zlib";
 import { openStream } from "./stream.js";
 
 const out = process.stdout;
+const debug = (...a) => { if (process.env.PADDOCK_WATCH_LOG) appendFileSync(process.env.PADDOCK_WATCH_LOG, `${new Date().toISOString().slice(11, 23)} ${a.join(" ")}\n`); };
 const esc = (ctl, payload = "") => `\x1b_G${ctl};${payload}\x1b\\`;
 
 const HID = { enter: 0x28, esc: 0x29, backspace: 0x2a, tab: 0x2b, del: 0x4c, home: 0x4a, end: 0x4d, pgup: 0x4b, pgdn: 0x4e, right: 0x4f, left: 0x50, down: 0x51, up: 0x52, ctrl: 0xe0, alt: 0xe2 };
@@ -39,13 +40,13 @@ function cellSize() {
 }
 
 export async function watch(space, { call }) {
-  const files = [0, 1, 2].map((k) => join(tmpdir(), `paddock-watch-${process.pid}-${k}.rgb`));
   let frameNo = 0, desk = { w: 1600, h: 1000 }, place = { cols: 1, rows: 1 };
   let mode = "watch", status = null, message = "", code = null, stream = null, lastDraw = 0, queued = null, timer = null;
 
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   process.stdin.resume();
   const cell = (await cellSize()) ?? { w: 8, h: 16 };
+  debug("start", `cols=${out.columns} rows=${out.rows}`, `cell=${JSON.stringify(cell)}`, `tty=${process.stdout.isTTY}`);
   const aspect = () => cell.w / cell.h;
 
   const layout = () => {
@@ -58,17 +59,27 @@ export async function watch(space, { call }) {
 
   // The stream sends frames only when the screen changes, so the last one is
   // kept and drawn again after anything that clears the terminal (a resize).
-  let last = null;
-  const place_ = () => esc(`a=T,f=24,s=${last.w},v=${last.h},t=f,i=1,p=1,q=2,C=1,c=${place.cols},r=${place.rows}`, Buffer.from(last.file).toString("base64"));
+  let last = null; // the newest frame's compressed pixels, kept to redraw after a clear
+  const transmit = () => {
+    const z = last.z;
+    let o = "\x1b[H";
+    for (let i = 0; i < z.length; i += 4096) {
+      const more = i + 4096 < z.length ? 1 : 0;
+      o += i === 0
+        ? esc(`a=T,f=24,s=${last.w},v=${last.h},o=z,i=1,p=1,q=2,C=1,c=${place.cols},r=${place.rows},m=${more}`, z.slice(i, i + 4096))
+        : esc(`m=${more}`, z.slice(i, i + 4096));
+    }
+    out.write(o);
+  };
   const draw = (rgb, w, h) => {
     if (w !== desk.w || h !== desk.h) { desk = { w, h }; layout(); }
-    const f = files[frameNo++ % files.length];
-    writeFileSync(f, rgb);
-    last = { file: f, w, h };
-    out.write("\x1b[H" + place_());
+    last = { z: deflateSync(rgb, { level: 1 }).toString("base64"), w, h };
+    frameNo++;
+    transmit();
+    debug("draw", frameNo, `${w}x${h}`, `b64=${last.z.length}`, `place=${place.cols}x${place.rows}`);
     lastDraw = Date.now();
   };
-  const redraw = () => { if (last) out.write("\x1b[H" + place_()); };
+  const redraw = () => { if (last) transmit(); };
   // At most one frame per ~16 ms; when frames come faster, show the newest.
   const onFrame = (rgb, w, h) => {
     const wait = 16 - (Date.now() - lastDraw);
@@ -80,7 +91,9 @@ export async function watch(space, { call }) {
   const startStream = () => {
     // Frames as wide as the image is drawn, at the terminal's pixel density.
     const maxWidth = Number(process.env.PADDOCK_WATCH_WIDTH) || Math.max(640, Math.min(3840, (out.columns || 80) * cell.w));
+    debug("stream", `maxWidth=${maxWidth}`);
     stream = openStream(space, { maxWidth, onFrame, onClose: (err) => {
+      debug("closed", err?.message ?? "");
       if (err) message = err.message;
       if (!quitting) setTimeout(startStream, 1000); // reconnect
     } });
@@ -162,7 +175,6 @@ export async function watch(space, { call }) {
   const quit = () => {
     quitting = true;
     stream?.close();
-    for (const f of files) rmSync(f, { force: true });
     out.write("\x1b_Ga=d,d=i,i=1,q=2\x1b\\\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b[?25h\x1b[2J\x1b[H");
     process.exit(0);
   };
