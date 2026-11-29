@@ -60,15 +60,23 @@ export async function watch(space, { call }) {
   // The stream sends frames only when the screen changes, so the last one is
   // kept and drawn again after anything that clears the terminal (a resize).
   let last = null; // the newest frame's compressed pixels, kept to redraw after a clear
+  // Double-buffered: each frame is a new image placed above the previous one
+  // (z rises), and an image is deleted only two frames later. Herdr shows an
+  // image only once it has decoded it, so the one underneath covers the gap
+  // instead of the picture blanking (which flashed during page loads).
+  let seq = 0;
   const transmit = () => {
     const z = last.z;
+    const id = 1 + (seq % 3), stale = 1 + ((seq + 1) % 3); // the id used two frames ago
+    seq++;
     let o = "\x1b[H";
     for (let i = 0; i < z.length; i += 4096) {
       const more = i + 4096 < z.length ? 1 : 0;
       o += i === 0
-        ? esc(`a=T,f=24,s=${last.w},v=${last.h},o=z,i=1,p=1,q=2,C=1,c=${place.cols},r=${place.rows},m=${more}`, z.slice(i, i + 4096))
+        ? esc(`a=T,f=24,s=${last.w},v=${last.h},o=z,i=${id},p=1,z=${seq},q=2,C=1,c=${place.cols},r=${place.rows},m=${more}`, z.slice(i, i + 4096))
         : esc(`m=${more}`, z.slice(i, i + 4096));
     }
+    if (seq > 2) o += esc(`a=d,d=I,i=${stale},q=2`);
     out.write(o);
   };
   const draw = (rgb, w, h) => {
@@ -80,9 +88,10 @@ export async function watch(space, { call }) {
     lastDraw = Date.now();
   };
   const redraw = () => { if (last) transmit(); };
-  // At most one frame per ~16 ms; when frames come faster, show the newest.
+  // At most one frame per ~33 ms; when frames come faster (a page loading),
+  // show only the newest.
   const onFrame = (rgb, w, h) => {
-    const wait = 16 - (Date.now() - lastDraw);
+    const wait = 33 - (Date.now() - lastDraw);
     if (wait <= 0 && !timer) return draw(rgb, w, h);
     queued = [rgb, w, h];
     if (!timer) timer = setTimeout(() => { timer = null; if (queued) { const q = queued; queued = null; draw(...q); } }, Math.max(0, wait));
@@ -175,7 +184,7 @@ export async function watch(space, { call }) {
   const quit = () => {
     quitting = true;
     stream?.close();
-    out.write("\x1b_Ga=d,d=i,i=1,q=2\x1b\\\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b[?25h\x1b[2J\x1b[H");
+    out.write("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b[?25h\x1b[2J\x1b[H");
     process.exit(0);
   };
 
