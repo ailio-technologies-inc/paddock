@@ -1,0 +1,11 @@
+{
+  "name": "paddockd",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The front door of a paddock space: the live view, the agents' MCP bridge to cua-driver, leases and the activity log.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}

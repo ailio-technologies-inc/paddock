@@ -1,0 +1,54 @@
+# A paddock space: one shared Linux desktop that agents drive with cua-driver
+# and people watch and control through screen-relay. paddockd is the single
+# front door (one port, one token) in front of both.
+FROM node:24-trixie-slim
+
+ARG TARGETARCH
+ARG SCREEN_RELAY_VERSION=0.1.5
+ARG CUA_DRIVER_VERSION=0.68.0
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Desktop apps the space starts with, plus what AT-SPI needs in a container.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       tini procps ca-certificates curl dbus dbus-x11 at-spi2-core \
+       chromium chromium-sandbox mousepad xfce4-terminal fonts-noto-color-emoji fonts-liberation \
+       sqlite3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# screen-relay: the X11 display, the XFCE desktop and the H.264 engine.
+RUN useradd --create-home --shell /bin/bash paddock \
+    && npm install -g "screen-relay@${SCREEN_RELAY_VERSION}" \
+    && HOME=/home/paddock screen-relay install --yes \
+    && chown -R paddock:paddock /home/paddock \
+    && rm -rf /root/.npm /var/lib/apt/lists/* \
+    && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
+
+# cua-driver: the release tarball, checked against the release's checksums.
+RUN set -eu; \
+    case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=arm64 ;; *) echo "unsupported arch $TARGETARCH" >&2; exit 1 ;; esac; \
+    base="https://github.com/trycua/cua/releases/download/cua-driver-rs-v${CUA_DRIVER_VERSION}"; \
+    tarball="cua-driver-rs-${CUA_DRIVER_VERSION}-linux-${arch}.tar.gz"; \
+    cd /tmp; \
+    curl -fsSLO "$base/$tarball"; curl -fsSLO "$base/checksums.txt"; \
+    grep " $tarball\$" checksums.txt | sha256sum -c -; \
+    tar xzf "$tarball"; \
+    install -d /opt/cua-driver; cp -a "cua-driver-rs-${CUA_DRIVER_VERSION}-linux-${arch}/." /opt/cua-driver/; \
+    ln -s /opt/cua-driver/cua-driver /usr/local/bin/cua-driver; \
+    rm -rf /tmp/*
+
+COPY paddockd /opt/paddockd
+RUN cd /opt/paddockd && npm ci --omit=dev && rm -rf /root/.npm
+
+COPY entrypoint.sh /usr/local/bin/paddock-entrypoint
+RUN chmod 755 /usr/local/bin/paddock-entrypoint \
+    && mkdir -p /data && chown paddock:paddock /data
+
+USER paddock
+WORKDIR /home/paddock
+# Everything that should survive a restart lives here: browser profiles,
+# app data, leases and the activity log.
+VOLUME /data
+EXPOSE 7700
+ENTRYPOINT ["tini", "--", "paddock-entrypoint"]
