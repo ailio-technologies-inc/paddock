@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // paddock: run shared desktops ("spaces") that agents and people use together.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { homedir, hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -264,17 +264,18 @@ const commands = {
     // HTTPS or loopback pages. A remote space is forwarded to a loopback port.
     let base = s.url;
     if (!isLoopback(s.url)) {
-      const target = new URL(s.url);
-      const server = net.createServer((c) => {
-        const up = net.connect(Number(target.port || 80), target.hostname);
-        c.pipe(up).pipe(c);
-        const end = () => { c.destroy(); up.destroy(); };
-        c.on("error", end); up.on("error", end);
-      });
+      // A detached forwarder, so this command can return (Herdr's Live view
+      // runs it) while the viewer keeps working.
       const port = await freePort("127.0.0.1", 17700);
-      await new Promise((r) => server.listen(port, "127.0.0.1", r));
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "forward", s.name, "--port", String(port)], { detached: true, stdio: "ignore" });
+      child.unref();
       base = `http://127.0.0.1:${port}`;
-      console.log(`forwarding ${base} -> ${s.url} (Ctrl-C to stop)`);
+      for (let i = 0; i < 50; i++) {
+        const up = await new Promise((res) => { const c = net.connect(port, "127.0.0.1", () => { c.end(); res(true); }).on("error", () => res(false)); });
+        if (up) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      console.log(`opened ${s.name} through ${base} (the forward stops after 10 idle minutes)`);
     }
     openUrl(`${base}/_paddock/login?token=${encodeURIComponent(s.token)}`);
     if (base === s.url) console.log(`opened ${s.name} in your browser`);
@@ -284,6 +285,26 @@ const commands = {
     const found = await discover();
     if (!found.length) return console.log("no paddock spaces found on your tailnet (ports 7700-7703).");
     for (const f of found) console.log(`${f.space.padEnd(20)} ${f.url.padEnd(28)} on ${f.host}${f.known ? "  (known here)" : ""}`);
+  },
+
+  async forward(argv) {
+    // Loopback forward to a remote space for the browser viewer (WebCodecs
+    // needs HTTPS or loopback). Exits after 10 minutes without connections.
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { port: { type: "string" } } });
+    const s = space(positionals[0] ?? die("usage: paddock forward <space> --port N"));
+    const target = new URL(s.url);
+    let open = 0, idle;
+    const arm = () => { clearTimeout(idle); if (!open) idle = setTimeout(() => process.exit(0), 10 * 60 * 1000); };
+    const server = net.createServer((c) => {
+      open++; clearTimeout(idle);
+      const up = net.connect(Number(target.port || 80), target.hostname);
+      c.pipe(up).pipe(c);
+      let done = false;
+      const end = () => { if (done) return; done = true; open--; c.destroy(); up.destroy(); arm(); };
+      c.on("close", end); up.on("close", end); c.on("error", end); up.on("error", end);
+    });
+    server.listen(Number(values.port ?? die("--port is required")), "127.0.0.1", arm);
+    await new Promise(() => {});
   },
 
   async join(argv) {
@@ -477,11 +498,136 @@ const commands = {
     if (!existsSync(appHome)) die(`the Herdr app's folder is not at ${appHome}`);
     const dest = join(appHome, "mods", "paddock");
     cpSync(join(repo, "herdr-app", "mods", "paddock"), dest, { recursive: true });
+    // Tell the mod how to run this CLI (for the video stream and Live view).
+    mkdirSync(join(appHome, "data", "paddock"), { recursive: true });
+    writeFileSync(join(appHome, "data", "paddock", "config.json"), JSON.stringify({ node: process.execPath, cli: fileURLToPath(import.meta.url) }, null, 2));
     writeRegistry(readRegistry());
     const r = spawnSync("herdr-app", ["check", dest], { encoding: "utf8" });
     if (r.error) console.log(`installed the mod at ${dest} (herdr-app not on PATH, so it was not checked)`);
     else if (r.status !== 0) die(`the mod failed Herdr's check:\n${(r.stderr || r.stdout).trim()}`);
     else console.log(`installed the Herdr mod at ${dest}. In Herdr, open the command palette and run "Paddock: watch a space".`);
+  },
+
+  async stream(argv) {
+    // Decode a space's H.264 stream (screen-relay /stream?view=1) into JPEG
+    // frames in --out, with --out/latest naming the newest. For viewers that
+    // cannot decode video themselves, such as the Herdr app pane.
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
+      out: { type: "string" }, seconds: { type: "string", default: "590" }, quality: { type: "string", default: "4" },
+    } });
+    const s = space(positionals[0] ?? die("usage: paddock stream <space> --out DIR [--seconds N]"));
+    if (s.role === "agent") die("the live stream needs the space token; agent keys cannot watch it");
+    const out = values.out ?? die("--out DIR is required");
+    mkdirSync(out, { recursive: true });
+    const ws = new WebSocket(`${s.url.replace(/^http/, "ws")}/stream?view=1`, { protocols: ["nsl1"], headers: { authorization: `Bearer ${s.token}` } });
+    ws.binaryType = "arraybuffer";
+    const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "fatal", "-max_error_rate", "1", "-err_detect", "ignore_err", "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0",
+      "-f", "h264", "-i", "pipe:0", "-fps_mode", "passthrough", "-f", "image2pipe", "-c:v", "mjpeg", "-strict", "unofficial", "-q:v", values.quality, "pipe:1"], { stdio: ["pipe", "pipe", "inherit"] });
+    ff.on("error", (e) => die(`ffmpeg: ${e.message} (install ffmpeg)`));
+    const AUD = Buffer.from([0, 0, 0, 1, 0x09, 0xf0]);
+    let n = 0, buf = Buffer.alloc(0);
+    const written = [];
+    ff.stdout.on("data", (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      for (;;) {
+        const start = buf.indexOf(Buffer.from([0xff, 0xd8]));
+        if (start < 0) { buf = Buffer.alloc(0); return; }
+        const end = buf.indexOf(Buffer.from([0xff, 0xd9]), start + 2);
+        if (end < 0) { buf = buf.subarray(start); return; }
+        const jpg = buf.subarray(start, end + 2);
+        buf = buf.subarray(end + 2);
+        const name = `f-${++n}.jpg`;
+        writeFileSync(join(out, name), jpg);
+        writeFileSync(join(out, "latest.tmp"), name);
+        renameSync(join(out, "latest.tmp"), join(out, "latest"));
+        written.push(name);
+        while (written.length > 8) rmSync(join(out, written.shift()), { force: true });
+      }
+    });
+    const header = (type, gen, seq, len) => {
+      const h = Buffer.alloc(20);
+      h.write("NSL1", 0, "ascii"); h.writeUInt8(1, 4); h.writeUInt8(type, 5); h.writeUInt32BE(gen, 8); h.writeUInt32BE(seq, 12); h.writeUInt32BE(len, 16);
+      return h;
+    };
+    ws.onmessage = (ev) => {
+      const m = Buffer.from(ev.data);
+      if (m.length < 20 || m.toString("ascii", 0, 4) !== "NSL1") return;
+      const type = m.readUInt8(5), gen = m.readUInt32BE(8), seq = m.readUInt32BE(12), len = m.readUInt32BE(16);
+      if (type !== 1) return; // cursor and other messages: not needed here
+      const p = m.subarray(20, 20 + len);
+      writeFileSync(join(out, "size"), `${p.readUInt16BE(0)}x${p.readUInt16BE(2)}`);
+      ff.stdin.write(p.subarray(12)); // after width, height and capture time: the H.264 access unit
+      ff.stdin.write(AUD); // ends the access unit now, so ffmpeg emits it without waiting for the next one
+      ws.send(header(2, gen, seq, 0)); // ACK in order so the server keeps sending
+    };
+    const stop = (code = 0) => { try { ws.close(); } catch {} ff.stdin.end(); setTimeout(() => process.exit(code), 200); };
+    ws.onerror = () => { console.error(`paddock: could not stream ${s.name}`); stop(1); };
+    ws.onclose = () => stop(0);
+    setTimeout(() => stop(0), Number(values.seconds) * 1000);
+    process.on("SIGTERM", () => stop(0));
+    process.on("SIGINT", () => stop(0));
+    await new Promise(() => {});
+  },
+
+  async stream(argv) {
+    // Decode a space's H.264 stream (screen-relay /stream?view=1) into JPEG
+    // frames in --out, with --out/latest naming the newest. For viewers that
+    // cannot decode video themselves, such as the Herdr app pane.
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
+      out: { type: "string" }, seconds: { type: "string", default: "590" }, quality: { type: "string", default: "4" },
+    } });
+    const s = space(positionals[0] ?? die("usage: paddock stream <space> --out DIR [--seconds N]"));
+    if (s.role === "agent") die("the live stream needs the space token; agent keys cannot watch it");
+    const out = values.out ?? die("--out DIR is required");
+    mkdirSync(out, { recursive: true });
+    const ws = new WebSocket(`${s.url.replace(/^http/, "ws")}/stream?view=1`, { protocols: ["nsl1"], headers: { authorization: `Bearer ${s.token}` } });
+    ws.binaryType = "arraybuffer";
+    const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "fatal", "-max_error_rate", "1", "-err_detect", "ignore_err", "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0",
+      "-f", "h264", "-i", "pipe:0", "-fps_mode", "passthrough", "-f", "image2pipe", "-c:v", "mjpeg", "-strict", "unofficial", "-q:v", values.quality, "pipe:1"], { stdio: ["pipe", "pipe", "inherit"] });
+    ff.on("error", (e) => die(`ffmpeg: ${e.message} (install ffmpeg)`));
+    const AUD = Buffer.from([0, 0, 0, 1, 0x09, 0xf0]);
+    let n = 0, buf = Buffer.alloc(0);
+    const written = [];
+    ff.stdout.on("data", (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      for (;;) {
+        const start = buf.indexOf(Buffer.from([0xff, 0xd8]));
+        if (start < 0) { buf = Buffer.alloc(0); return; }
+        const end = buf.indexOf(Buffer.from([0xff, 0xd9]), start + 2);
+        if (end < 0) { buf = buf.subarray(start); return; }
+        const jpg = buf.subarray(start, end + 2);
+        buf = buf.subarray(end + 2);
+        const name = `f-${++n}.jpg`;
+        writeFileSync(join(out, name), jpg);
+        writeFileSync(join(out, "latest.tmp"), name);
+        renameSync(join(out, "latest.tmp"), join(out, "latest"));
+        written.push(name);
+        while (written.length > 8) rmSync(join(out, written.shift()), { force: true });
+      }
+    });
+    const header = (type, gen, seq, len) => {
+      const h = Buffer.alloc(20);
+      h.write("NSL1", 0, "ascii"); h.writeUInt8(1, 4); h.writeUInt8(type, 5); h.writeUInt32BE(gen, 8); h.writeUInt32BE(seq, 12); h.writeUInt32BE(len, 16);
+      return h;
+    };
+    ws.onmessage = (ev) => {
+      const m = Buffer.from(ev.data);
+      if (m.length < 20 || m.toString("ascii", 0, 4) !== "NSL1") return;
+      const type = m.readUInt8(5), gen = m.readUInt32BE(8), seq = m.readUInt32BE(12), len = m.readUInt32BE(16);
+      if (type !== 1) return; // cursor and other messages: not needed here
+      const p = m.subarray(20, 20 + len);
+      writeFileSync(join(out, "size"), `${p.readUInt16BE(0)}x${p.readUInt16BE(2)}`);
+      ff.stdin.write(p.subarray(12)); // after width, height and capture time: the H.264 access unit
+      ff.stdin.write(AUD); // ends the access unit now, so ffmpeg emits it without waiting for the next one
+      ws.send(header(2, gen, seq, 0)); // ACK in order so the server keeps sending
+    };
+    const stop = (code = 0) => { try { ws.close(); } catch {} ff.stdin.end(); setTimeout(() => process.exit(code), 200); };
+    ws.onerror = () => { console.error(`paddock: could not stream ${s.name}`); stop(1); };
+    ws.onclose = () => stop(0);
+    setTimeout(() => stop(0), Number(values.seconds) * 1000);
+    process.on("SIGTERM", () => stop(0));
+    process.on("SIGINT", () => stop(0));
+    await new Promise(() => {});
   },
 
   async build() {

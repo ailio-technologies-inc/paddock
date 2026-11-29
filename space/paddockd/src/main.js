@@ -80,7 +80,12 @@ function relayHeaders(req) {
 
 function proxyHttp(req, res) {
   const up = http.request({ host: config.relay.host, port: config.relay.port, method: req.method, path: req.url, headers: relayHeaders(req) }, (r) => {
-    res.writeHead(r.statusCode ?? 502, r.headers);
+    // screen-relay's viewer forbids framing; paddock's own page (same origin)
+    // frames it beside the agents panel, and nothing else may.
+    const h = { ...r.headers };
+    if (h["x-frame-options"]) h["x-frame-options"] = "SAMEORIGIN";
+    if (h["content-security-policy"]) h["content-security-policy"] = String(h["content-security-policy"]).replace(/frame-ancestors\s+'none'/, "frame-ancestors 'self'");
+    res.writeHead(r.statusCode ?? 502, h);
     r.pipe(res);
   });
   up.on("error", () => { if (!res.headersSent) json(res, 502, { error: "the desktop stream is not up yet" }); else res.end(); });

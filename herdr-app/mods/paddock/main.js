@@ -1,16 +1,17 @@
 // paddock for the Herdr app: a paddock space (a shared desktop your agents
-// drive) as a pane. Frames come from the space's screenshot endpoint through
-// curl, using the private config `paddock` writes for each space, so the
-// token never appears on a command line. Each frame is a new file under
-// data/paddock/ (Herdr shows images from files) and the previous one is
-// deleted. With "Interact" on, clicks, scrolling and keys go to the desktop.
+// drive) as a pane. Video: `paddock stream` decodes the space's H.264 stream
+// (screen-relay) into frames under data/paddock/<space>/stream/ and the pane
+// shows the newest; Herdr mods cannot decode video themselves. If streaming
+// is unavailable it falls back to polling screenshots with curl (the token
+// stays in a private curl config). With "Interact" on, clicks, scrolling and
+// keys go to the desktop. "Live view" opens screen-relay's own viewer.
 // Herdr's exec takes an argv array and never runs a shell.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec as runArgv, home, appHome, readTextFile, theme, checking, window, props, nextCommand } from "herdr";
 
 // Poll fast while someone interacts or the picture is changing, slowly when idle.
-const TICK_MS = 50;
+const TICK_MS = 33;
 const FAST_MS = 66;   // ~15 fps
 const IDLE_MS = 600;
 const ACTIVE_FOR_MS = 2500;
@@ -82,7 +83,50 @@ export default class Paddock extends View {
   }
 
   async close() {
+    this.streaming = false;
+    if (this.streamDir) await runArgv("pkill", ["-f", `stream ${this.space?.name} --out ${this.streamDir}`]);
     if (this.frameFile) await runArgv("rm", ["-f", this.frameFile]);
+  }
+
+  /** Keep `paddock stream` running for this space; null config means no CLI to run. */
+  startStream(cx) {
+    if (!this.cfg || this.streaming || checking()) return;
+    const space = this.space;
+    this.streamDir = `${appHome()}/data/paddock/${space.name}/stream`;
+    this.streaming = true;
+    cx.spawn(async (cx) => {
+      let quickFails = 0;
+      while (this.streaming && this.space === space) {
+        const started = Date.now();
+        const r = await runArgv(this.cfg.node, [this.cfg.cli, "stream", space.name, "--out", this.streamDir, "--seconds", "590"], { timeout: 600000 }).catch((e) => ({ code: -1, stderr: String(e) }));
+        if (!this.streaming) break;
+        if (Date.now() - started < 5000) {
+          if (++quickFails >= 3) { this.streaming = false; this.streamFailed = (r.stderr || "").trim().split("\n").pop() || "stream unavailable"; cx.notify(); break; }
+        } else quickFails = 0;
+      }
+    });
+  }
+
+  /** Show the newest streamed frame. */
+  readStream(cx) {
+    if (this.readingStream) return;
+    this.readingStream = true;
+    cx.spawn(async (cx) => {
+      const latest = (await readTextFile(`${this.streamDir}/latest`))?.trim();
+      if (latest && latest !== this.streamLatest) {
+        this.streamLatest = latest;
+        this.frame = `data/paddock/${this.space.name}/stream/${latest}`;
+        this.message = "";
+        cx.notify();
+      }
+      this.readingStream = false;
+    });
+  }
+
+  openLiveView(cx) {
+    if (!this.cfg) { this.message = "run `paddock herdr` again to enable Live view"; cx.notify(); return; }
+    const space = this.space;
+    cx.spawn(async () => { await runArgv(this.cfg.node, [this.cfg.cli, "open", space.name]); });
   }
 
   async loadSpaces() {
@@ -100,11 +144,15 @@ export default class Paddock extends View {
       if (c?.width && c?.height) this.desk = { width: c.width, height: c.height };
     } catch {}
     await runArgv("mkdir", ["-p", `${appHome()}/data/paddock`]);
+    try { this.cfg = JSON.parse((await readTextFile(`${appHome()}/data/paddock/config.json`)) ?? "null"); } catch { this.cfg = null; }
     this.refreshStatus(cx);
+    this.startStream(cx);
   }
 
   tick(cx, force = false) {
-    if (!this.space || this.busy || window()?.visible === false) return;
+    if (!this.space || window()?.visible === false) return;
+    if (this.streaming) return this.readStream(cx);
+    if (this.busy) return;
     const now = Date.now();
     const active = this.interact || now - this.lastChange < ACTIVE_FOR_MS;
     if (!force && now - this.lastFetch < (active ? FAST_MS : IDLE_MS)) return;
@@ -282,8 +330,9 @@ export default class Paddock extends View {
       .child(div().font_semibold().text_size(13).text_color(t.foreground).child(this.space.name))
       .child(div().text_size(12).text_color(t.muted).child(`${agents} agent${agents === 1 ? "" : "s"}${st?.leases?.length ? ` · ${st.leases.length} held` : ""}`))
       .when(!!st?.paused, (el) => el.child(div().px(6).rounded(4).bg(t.raised).text_color(t.foreground).text_size(11).child(`paused by ${st.paused.by}`)))
-      .child(div().flex_1().text_size(11).text_color(t.dim).truncate().child(this.message || (this.interact ? "Keys and clicks go to the desktop · ctrl-] to stop" : "")))
+      .child(div().flex_1().text_size(11).text_color(t.dim).truncate().child(this.message || (this.interact ? "Keys and clicks go to the desktop · ctrl-] to stop" : this.streamFailed ? `screenshots (${this.streamFailed})` : "")))
       .child(this.button("interact", this.interact ? "Interacting" : "Interact", this.interact, (_e, cx) => { this.interact = !this.interact; if (this.interact) this.h.focus(); cx.notify(); }, t))
+      .child(this.button("live", "Live view", false, (_e, cx) => this.openLiveView(cx), t))
       .child(this.button("pair", "Pair agent", false, (_e, cx) => this.makeCode(cx), t))
       .child(this.button("pause", st?.paused ? "Resume agents" : "Pause agents", !!st?.paused, (_e, cx) => this.togglePause(cx), t));
 
