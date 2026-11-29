@@ -55,7 +55,7 @@
   .win__url { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid #ececec; }
   .win__url span { flex: 1; min-width: 0; padding: 5px 10px; border-radius: 999px; background: #f1f2f4; font: 400 11px/1.2 var(--font-mono); color: #333; white-space: nowrap; overflow: hidden; }
   .lease { flex: none; padding: 3px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 500; color: #fff; }
-  .lease--a { background: #2f5cf0; } .lease--b { background: #13a566; }
+  .lease--a { background: #1a3fd0; } .lease--b { background: #0a6e40; }
   .pane__body { position: relative; padding: 16px 18px; display: grid; align-content: start; gap: 9px; }
   .app__crumb { margin: 0; color: #888; font-size: 11px; } .app__h { margin: 0 0 2px; font: 500 18px/1.2 var(--font-display); }
   .app__row { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 10px; } .app__row label { color: #666; }
@@ -83,14 +83,42 @@
   .acur svg { width: 20px; height: 20px; overflow: visible; filter: drop-shadow(0 0 6px var(--c1)) drop-shadow(0 2px 3px rgba(0,0,0,.25)); transition: transform .12s; transform-origin: 3px 2.5px; }
   .acur svg path { fill: var(--c2); stroke: #fff; stroke-width: 1.6; stroke-linejoin: round; }
   .acur.is-click svg { transform: scale(.82); }
-  .acur b { position: absolute; left: 14px; top: 15px; padding: 2px 7px; border-radius: 999px; background: linear-gradient(135deg, var(--c1), var(--c2)); color: #fff; font-size: 10.5px; font-weight: 500; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+  .acur b { position: absolute; left: 14px; top: 15px; padding: 2px 7px; border-radius: 999px; background: var(--c2); color: #fff; font-size: 10.5px; font-weight: 500; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
   .acur__act { position: absolute; left: 14px; top: 35px; padding: 2px 6px; border-radius: 5px; background: rgba(17,17,17,.82); color: #fff; font: normal 400 9.5px/1.3 var(--font-mono); white-space: nowrap; opacity: 0; transition: opacity .2s; }
   .acur__act.is-on { opacity: 1; }
   .acur.is-flip b, .acur.is-flip .acur__act { left: auto; right: 6px; }
   .ripple { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; border: 2px solid var(--c1); pointer-events: none; animation: ripple .6s ease-out forwards; }
   @keyframes ripple { from { transform: scale(.2); opacity: .9; } to { transform: scale(1.6); opacity: 0; } }
   @media (max-width: 639px) { .pc-win { font-size: 9px; } .win__split { grid-template-columns: 1fr; } .pane--b, .win__tab--b { display: none; } .pane__body { padding: 10px 12px; gap: 6px; } .app__h { font-size: 14px; } .app__acts { margin-left: 0; } .acur__act { display: none; } }
+  /* the how-it-works steps: drawn panels of paddock's own output */
+  .pv { width: 100%; max-width: 520px; border-radius: var(--r-md); box-shadow: 0 30px 60px rgba(17,17,17,.14); overflow: hidden; }
+  .pv--term { background: #0f1115; color: #e6e6e6; font: 400 14px/1.7 var(--font-mono); padding: 26px 28px; }
+  .pv--term p { margin: 0; } .pv--term .p { color: #7aa2ff; } .pv--term .ok { color: #5fd38a; } .pv--term .dim { color: #9a9ea6; margin-bottom: 14px; }
+  .pv__code { font: 400 44px/1.2 var(--font-mono) !important; letter-spacing: .06em; color: #ffd60a; margin: 10px 0 2px !important; }
+  .pv--log { background: #fff; font: 400 14px/1.4 var(--font-text); color: #111; }
+  .pv__head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid #ececec; }
+  .pv__paused { padding: 5px 10px; border-radius: 999px; background: #fdecea; color: #a1261d; font-size: 12.5px; font-weight: 500; }
+  .pv--log ul { list-style: none; margin: 0; padding: 6px 20px 12px; }
+  .pv--log li { display: flex; gap: 8px; padding: 10px 0; border-bottom: 1px solid #f2f2f2; }
+  .pv--log li span { margin-left: auto; color: #6b6b6b; font: 400 12px/1.6 var(--font-mono); }
+  .pv--log em { font-style: normal; color: #a1261d; }
+  .mo-pc__step code { font: 400 .92em var(--font-mono); }
+  /* every split of the page on one line: the right column starts at column 6 (k=5) */
+  main #how[data-moment][data-moment].is-live > .mo-pc__grid { grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); }
+  main #how.is-live .mo-pc__text { grid-column: 1 / span 5; } main #how.is-live .mo-pc__visuals { grid-column: 6 / span 7; }
+  @media (max-width: 639px) {
+    #how .mo-pc__visual--lit { padding: 10px; }
+    .pv--term { font-size: 11px; padding: 14px 16px; } .pv__code { font-size: 26px !important; }
+    .pv--log { font-size: 12px; } .pv--log li:nth-child(n+4) { display: none; } .pv__head { padding: 10px 14px; } .pv--log ul { padding: 2px 14px 6px; } .pv--log li { padding: 6px 0; }
+  }
+  @media (max-width: 379px) { .closing .close-name { font-size: 20vw; } .closing__links .footer__col { grid-column: 1 / -1; } }
+  /* the space page fills its column: cropped to the live desktop and the agents panel */
+  .wide-shot--tall { aspect-ratio: 4 / 3; object-fit: cover; object-position: right top; }
+  @media (max-width: 639px) { .wide-shot--tall { aspect-ratio: 4 / 5; } }
+  @media (max-width: 639px) { #how .mo-pc__visual--lit { aspect-ratio: 16 / 9; max-height: 26svh; overflow: hidden; align-items: flex-start; } }
 </style>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js"><link rel="modulepreload" href="assets/moments/lib.js"><link rel="modulepreload" href="assets/moments/pinned-chapters/moment.js">
 <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 <script src="assets/backgrounds/backgrounds.js"></script>
 <style>
@@ -106,10 +134,11 @@
   .pc-badge small { display: block; font: 400 12px/1.3 var(--font-text); color: #6b6b6b; }
   @media (min-width: 640px) { .ly-collage .ly-piece.pc-term { font-size: 14px; padding: 22px 24px; } }
   @media (max-width: 639px) { .ly-collage .ly-piece.pc-term { font-size: 10px; padding: 12px; } .ly-collage .ly-piece.pc-badge { display: none; } }
-  .hero--triptych .hero__grid { align-items: center; }
-  .hero--triptych .hero-copy { grid-column: 1 / span 4; grid-row: 1; align-self: center; }
+  .hero--triptych .hero__grid { align-items: start; }
+  .hero--triptych .hero__grid > .hero-copy:first-child { grid-column: 1 / span 4; grid-row: 1; align-self: start; }
+  .hero--triptych .hero__grid { align-content: center; }
   .hero--triptych .hero-copy .btn-row { margin-top: 32px; }
-  .hero--triptych .ly-collage { grid-column: 5 / span 8; grid-row: 1; height: min(640px, 72vh); align-self: center; }
+  .hero--triptych .ly-collage { grid-column: 6 / span 7; grid-row: 1; height: min(640px, 72vh); align-self: start; }
   .hero h1 .hl { color: var(--p-accent); }
   @media (max-width: 1023px) { .hero--triptych .hero-copy, .hero--triptych .ly-collage { grid-column: 1 / -1; grid-row: auto; } .hero--triptych .ly-collage { height: 440px; width: 100%; } }
   @media (max-width: 639px) { .hero--triptych .ly-collage { height: 320px; } .nav__actions .btn { display: none; } }
@@ -121,14 +150,14 @@
   /* features */
   .feat { display: grid; gap: 10px; padding-top: 18px; border-top: 1px solid #e6e6e6; }
   .feat h3 { margin: 0; }
-  .feat p { margin: 0; color: var(--p-muted); max-width: 46ch; }
+  .feat p { margin: 0; color: #3b3b3b; max-width: 46ch; }
   .feat code, .wide-copy code { font: 400 .92em var(--font-mono); color: var(--p-ink); }
   .wide-shot { border: 1px solid #e6e6e6; box-shadow: 0 30px 60px rgba(17,17,17,.10); width: 100%; height: auto; display: block; }
-  .wide-copy p { color: var(--p-muted); max-width: 52ch; }
-  .wide-grid { align-items: center; row-gap: 32px; }
+  .wide-copy p { color: #3b3b3b; max-width: 52ch; }
+  .wide-grid { align-items: start; row-gap: 32px; }
   @media (max-width: 1023px) { .wide-grid > * { grid-column: 1 / -1; } }
   /* install */
-  .tap-grid { align-items: center; }
+  .tap-grid { align-items: start; }
   .tap-copy h2 { margin-bottom: 20px; }
   .tap-copy p { color: #c4c4c4; max-width: 42ch; }
   .tap-copy code { font: 400 .92em var(--font-mono); color: var(--p-inv-ink); }
@@ -199,7 +228,7 @@
         <p class="hero__lead">A logged-in Google Chrome that many agents drive at once, from any machine. You watch it live, and take over whenever you want.</p>
         <div class="btn-row"><a class="btn btn--primary" href="#install">Install paddock<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a></div>
       </div>
-      <div class="ly-collage span-8 start-5" role="img" aria-label="A paddock space's Chrome in split view: the agent builder fills in an order in one tab while the agent tester runs a component's tests in the other, and you watch on a local dev site, a terminal where an agent joins with a pairing code, and the paddock badge">
+      <div class="ly-collage span-7 start-6" role="img" aria-label="A paddock space's Chrome in split view: the agent builder fills in an order in one tab while the agent tester runs a component's tests in the other, and you watch on a local dev site, a terminal where an agent joins with a pairing code, and the paddock badge">
         <div class="ly-collage__set is-on">
           <div class="ly-piece pc-shot pc-win" style="left: 0%; top: 0%; width: 78%; height: 78%" data-space-demo>
             <div class="win__bar"><span class="win__dots"><i></i><i></i><i></i></span><span class="win__tab"><i class="win__fav"></i>Orders · Acme admin</span><span class="win__tab win__tab--b"><i class="win__fav win__fav--b"></i>Button · Storybook</span></div>
@@ -228,8 +257,8 @@
             </div>
             <div class="cursors" aria-hidden="true">
               <span class="acur" data-who="builder" style="--c1:#3b6bff;--c2:#1a3fd0"><svg viewBox="0 0 24 24"><path d="M3 2.5 20 11l-7.2 1.8L9 20z"/></svg><b>builder</b><i class="acur__act"></i></span>
-              <span class="acur" data-who="tester" style="--c1:#22c07a;--c2:#0b8a52"><svg viewBox="0 0 24 24"><path d="M3 2.5 20 11l-7.2 1.8L9 20z"/></svg><b>tester</b><i class="acur__act"></i></span>
-              <span class="acur acur--you" data-who="you" style="--c1:#ff8a4c;--c2:#e5582b"><svg viewBox="0 0 24 24"><path d="M3 2.5 20 11l-7.2 1.8L9 20z"/></svg><b>you</b><i class="acur__act"></i></span>
+              <span class="acur" data-who="tester" style="--c1:#22c07a;--c2:#0a6e40"><svg viewBox="0 0 24 24"><path d="M3 2.5 20 11l-7.2 1.8L9 20z"/></svg><b>tester</b><i class="acur__act"></i></span>
+              <span class="acur acur--you" data-who="you" style="--c1:#ff8a4c;--c2:#b8400f"><svg viewBox="0 0 24 24"><path d="M3 2.5 20 11l-7.2 1.8L9 20z"/></svg><b>you</b><i class="acur__act"></i></span>
             </div>
           </div>
           <div class="ly-piece pc-term" style="left: 50%; top: 66%; width: 48%">
@@ -245,38 +274,62 @@
     </div></div>
   </section>
 
-  <section class="section" id="how" aria-labelledby="how-h">
-    <div class="wrap">
-      <div class="section-head"><h2 id="how-h">One browser, many agents, and you</h2></div>
-      <div class="grid">
-        <div class="feat span-6">
-          <h3>Agents join with a pairing code</h3>
-          <p>Nothing joins a space without one: a code you make, or one the agent shows and you approve. Each agent gets its own key, which can drive the browser but not watch you or approve others. Revoke it and it is gone.</p>
-        </div>
-        <div class="feat span-6">
-          <h3>Tabs in parallel, never the same one</h3>
-          <p>Each agent works in its own tab of the same signed-in Chrome. Acting on a tab leases it; another agent trying it is refused and told who has it. Agents drive it with <code>cua-driver</code>, so they use the tools they already know.</p>
-        </div>
-        <div class="feat span-6">
-          <h3>Watch live, take over any time</h3>
-          <p>The desktop streams as H.264 video to your browser, any terminal with Kitty graphics, or a <a href="https://herdr.dev">Herdr</a> tab. Press <code>i</code> and your keys, clicks, drags and scrolling go straight to it.</p>
-        </div>
-        <div class="feat span-6">
-          <h3>Pause the agents, keep the log</h3>
-          <p>One switch stops every agent's input while reads keep working. Every join, action, refusal and note lands in the activity log, with typed text reduced to its length.</p>
-        </div>
+  <!-- pinned-chapters (dealt moment): the section holds while its four steps open one at a time beside one frame -->
+  <section class="section" id="how" style="--h: 2" data-moment="pinned-chapters" aria-labelledby="how-h">
+    <div class="wrap mo-pc__grid">
+      <div class="mo-pc__text">
+        <h2 id="how-h">How it works</h2>
+        <ol class="mo-pc__steps">
+          <li class="mo-pc__step">
+            <h3>Agents pair with a one-time code</h3>
+            <p>Nothing joins a space without one: a code you make, or one the agent shows and you approve. Each agent gets its own key. Revoke it and it is gone.</p>
+            <figure class="mo-pc__visual mo-pc__visual--lit"><div class="pv pv--term" role="img" aria-label="paddock code makes a pairing code; the agent joins with it">
+              <p><span class="p">$</span> paddock code work --agent builder</p>
+              <p class="pv__code">482 913</p>
+              <p class="dim">one use · 5 minutes</p>
+              <p><span class="p">$</span> paddock join work --code 482913</p>
+              <p><span class="ok">joined</span> work as builder</p>
+            </div></figure>
+          </li>
+          <li class="mo-pc__step">
+            <h3>Each agent leases its own tab</h3>
+            <p>Agents share one signed-in Chrome but never one tab. Acting on a tab leases it, and another agent trying it is refused and told who has it.</p>
+            <figure class="mo-pc__visual"><img src="img/paddock-space.jpg" alt="Chrome in split view: builder fills in an order in one tab while tester runs a component's tests in the other" width="1316" height="760" loading="lazy" style="object-position: center top"></figure>
+          </li>
+          <li class="mo-pc__step">
+            <h3>The desktop, live in your browser or terminal</h3>
+            <p>The desktop streams as H.264 to your browser, a Kitty-graphics terminal or a Herdr tab. Press <code>i</code> and your keys and clicks go straight to it.</p>
+            <figure class="mo-pc__visual"><img src="img/page.jpg" alt="A space's page: the live desktop on the left, and agents, leases and the activity log on the right" width="1728" height="941" loading="lazy" style="object-position: left top"></figure>
+          </li>
+          <li class="mo-pc__step">
+            <h3>Pause the agents, keep the log</h3>
+            <p>One switch stops every agent's input while reads keep working. Every join, action and refusal lands in the log, typed text reduced to its length.</p>
+            <figure class="mo-pc__visual mo-pc__visual--lit"><div class="pv pv--log" role="img" aria-label="The activity log: you paused the agents, and builder's next click was refused">
+              <div class="pv__head"><b>work</b><span class="pv__paused">Agents paused</span></div>
+              <ul>
+                <li><b>you</b> paused agents<span>10:52</span></li>
+                <li><b>builder</b> <em>refused click (paused)</em><span>10:52</span></li>
+                <li><b>tester</b> browser_navigate · localhost:6006<span>10:51</span></li>
+                <li><b>builder</b> type_text · 15 characters<span>10:51</span></li>
+                <li><b>tester</b> <em>refused click on tab 7E2C (held by builder)</em><span>10:50</span></li>
+                <li><b>builder</b> joined<span>10:49</span></li>
+              </ul>
+            </div></figure>
+          </li>
+        </ol>
       </div>
+      <div class="mo-pc__visuals frame"></div>
     </div>
   </section>
 
   <section class="section" aria-labelledby="page-h">
     <div class="wrap">
       <div class="grid wide-grid">
-        <div class="span-4 wide-copy">
+        <div class="span-5 wide-copy">
           <h2 id="page-h">Runs where your agents do</h2>
           <p>A space is a container: Google Chrome on its own desktop, with its sandbox kept, a persistent profile and the logins you choose to copy in. Run it on any Linux box on your tailnet, amd64 or arm64, and connect agents from anywhere.</p>
         </div>
-        <div class="span-8"><img class="wide-shot" src="img/page.jpg" alt="A space's page in the browser: the live desktop on the left, and agents, leases and the activity log on the right" loading="lazy" width="1728" height="941"></div>
+        <div class="span-7 start-6"><img class="wide-shot wide-shot--tall" src="img/page.jpg" alt="A space's page in the browser: the live desktop on the left, and agents, leases and the activity log on the right" loading="lazy" width="1728" height="941"></div>
       </div>
     </div>
   </section>
@@ -285,7 +338,7 @@
     <div class="wrap">
       <div class="grid tap-grid">
         <div class="span-5 tap-copy">
-          <h2 id="install-h">Install</h2>
+          <h2 id="install-h">Download and install paddock</h2>
           <p>Needs Node 22 or newer, Docker on the machine that runs spaces, and <code>ffmpeg</code> where you watch.</p>
           <ul class="tap-list">
             <li><b>paddock up</b><br>starts a space from the published image (amd64 and arm64)</li>
@@ -304,6 +357,9 @@
 
 <span class="p">$</span> paddock code work --agent builder
 <span class="hl">Pairing code for work: 482 913</span>  <span class="dim">(one use, 5 minutes)</span>
+
+<span class="p">$</span> paddock join work --code 482913
+<span class="ok">joined</span> work as builder <span class="dim">· Claude Code set up</span>
 
 <span class="p">$</span> paddock watch work
 <span class="dim">work · watch · 1 agent      i interact · p pause</span></pre>
