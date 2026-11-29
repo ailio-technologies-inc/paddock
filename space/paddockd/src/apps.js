@@ -27,6 +27,10 @@ const builtin = [
       "--password-store=basic",
       "--start-maximized",
       "--hide-crash-restore-bubble",
+      // No GPU in a space: render WebGL (maps, canvases) in software.
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+      "--ignore-gpu-blocklist",
     ],
     autostart: true,
     keepAlive: true,
