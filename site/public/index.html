@@ -43,41 +43,53 @@
   .menu-col a .tool img { width: 20px; height: 20px; border-radius: 5px; flex: none; }
   .menu-col a:hover .tool, .menu-col a[aria-current="page"] .tool { color: var(--action); }
   .menu-col a:has(.tool img) > span { padding-left: 30px; }
-  /* the space's Chrome in the hero: a local dev app an agent is filling in */
-  .pc-win { display: flex; flex-direction: column; background: #fff; overflow: hidden; font: 400 12px/1.4 var(--font-text); color: #111; }
+  /* the space's Chrome in the hero, in split view: builder works one tab, tester the other, you watch */
+  .pc-win { position: relative; display: flex; flex-direction: column; background: #fff; overflow: hidden; font: 400 12px/1.4 var(--font-text); color: #111; }
   .win__bar { display: flex; align-items: flex-end; gap: 4px; padding: 8px 10px 0; background: #e9ebef; }
   .win__dots { display: flex; gap: 5px; align-self: center; margin-right: 8px; } .win__dots i { width: 9px; height: 9px; border-radius: 50%; background: #c9ccd2; }
   .win__tab { display: flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px 8px 0 0; background: #fff; white-space: nowrap; font-weight: 500; }
-  .win__tab--off { background: transparent; color: #666; font-weight: 400; }
-  .win__fav { width: 10px; height: 10px; border-radius: 3px; background: #1a4be0; }
-  .win__url { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid #ececec; }
-  .win__url span { flex: 1; padding: 5px 12px; border-radius: 999px; background: #f1f2f4; font: 400 12px/1.2 var(--font-mono); color: #333; white-space: nowrap; overflow: hidden; }
-  .win__lease { flex: none; padding: 4px 9px; border-radius: 999px; background: #e8eeff; color: #1a4be0; font-weight: 500; font-size: 11px; white-space: nowrap; }
-  .win__page { flex: 1; display: grid; grid-template-columns: 130px 1fr; min-height: 0; }
-  .app__side { display: grid; align-content: start; gap: 2px; padding: 16px 10px; background: #fafafa; border-right: 1px solid #efefef; }
-  .app__side b { padding: 0 8px 10px; font-size: 13px; }
-  .app__side span { padding: 6px 8px; border-radius: 6px; color: #555; } .app__side .is-on { background: #eef0f4; color: #111; font-weight: 500; }
-  .app__main { position: relative; padding: 18px 26px; display: grid; align-content: start; gap: 10px; }
-  .app__crumb { margin: 0; color: #888; font-size: 11px; } .app__h { margin: 0 0 4px; font: 500 20px/1.2 var(--font-display); }
-  .app__row { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 12px; max-width: 380px; } .app__row label { color: #666; }
-  .app__in { padding: 7px 10px; border: 1px solid #dcdde1; border-radius: 6px; white-space: nowrap; overflow: hidden; }
-  .app__sel { background: linear-gradient(#fff,#fff) padding-box; position: relative; } .app__sel::after { content: "▾"; position: absolute; right: 10px; color: #888; }
-  .app__typing { border-color: #1a4be0; box-shadow: 0 0 0 3px rgba(26,75,224,.15); font-family: var(--font-mono); }
-  .app__typing i { display: inline-block; width: 1px; height: 1.1em; margin-left: 2px; vertical-align: -2px; background: #1a4be0; animation: win-blink 1s steps(1) infinite; }
-  @keyframes win-blink { 50% { opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) { .app__typing i { animation: none; } }
-  .app__btn { justify-self: start; margin: 6px 0 0 82px; padding: 8px 14px; border-radius: 6px; background: #111; color: #fff; font-weight: 500; }
-  .app__cursor { position: absolute; left: 0; top: 0; display: flex; align-items: flex-start; gap: 2px; pointer-events: none; will-change: transform; }
-  /* three cursors share the tab: two agents and you, each on its own loop */
-  .cur--a { animation: cur-a 9s cubic-bezier(.45,0,.25,1) infinite; }
-  .cur--b { animation: cur-b 11s cubic-bezier(.45,0,.25,1) infinite; }
-  .cur--c { animation: cur-c 13s cubic-bezier(.45,0,.25,1) infinite; }
-  @keyframes cur-a { 0%,12% { transform: translate(250px,150px); } 30%,42% { transform: translate(120px,192px); } 60%,72% { transform: translate(260px,116px); } 100% { transform: translate(250px,150px); } }
-  @keyframes cur-b { 0%,10% { transform: translate(-60px,96px); } 32%,46% { transform: translate(210px,82px); } 66%,78% { transform: translate(330px,40px); } 100% { transform: translate(-60px,96px); } }
-  @keyframes cur-c { 0%,20% { transform: translate(430px,24px); } 45%,60% { transform: translate(480px,90px); } 80%,90% { transform: translate(370px,6px); } 100% { transform: translate(430px,24px); } }
-  @media (prefers-reduced-motion: reduce) { .app__cursor { animation: none; } .cur--a { transform: translate(120px,192px); } .cur--b { transform: translate(210px,82px); } .cur--c { transform: translate(430px,24px); } }
-  .app__cursor svg { width: 16px; height: 16px; } .app__cursor b { margin-top: 12px; padding: 2px 7px; border-radius: 4px; background: #1a4be0; color: #fff; font-size: 10.5px; font-weight: 500; }
-  @media (max-width: 639px) { .pc-win { font-size: 9px; } .win__page { grid-template-columns: 1fr; } .app__side, .win__lease, .win__tab--off { display: none; } .app__main { padding: 10px 12px; gap: 6px; } .app__h { font-size: 14px; } .app__btn { margin-left: 0; } .app__cursor { display: none; } }
+  .win__tab--b { background: #f6f7f9; }
+  .win__fav { width: 10px; height: 10px; border-radius: 3px; background: #1a4be0; } .win__fav--b { background: #ff4785; }
+  .win__split { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+  .pane { display: flex; flex-direction: column; min-width: 0; } .pane--b { border-left: 6px solid #e9ebef; background: #fbfbfc; }
+  .win__url { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid #ececec; }
+  .win__url span { flex: 1; min-width: 0; padding: 5px 10px; border-radius: 999px; background: #f1f2f4; font: 400 11px/1.2 var(--font-mono); color: #333; white-space: nowrap; overflow: hidden; }
+  .lease { flex: none; padding: 3px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 500; color: #fff; }
+  .lease--a { background: #2f5cf0; } .lease--b { background: #13a566; }
+  .pane__body { position: relative; padding: 16px 18px; display: grid; align-content: start; gap: 9px; }
+  .app__crumb { margin: 0; color: #888; font-size: 11px; } .app__h { margin: 0 0 2px; font: 500 18px/1.2 var(--font-display); }
+  .app__row { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 10px; } .app__row label { color: #666; }
+  .app__in { min-height: 30px; padding: 6px 9px; border: 1px solid #dcdde1; border-radius: 6px; white-space: nowrap; overflow: hidden; transition: border-color .2s, box-shadow .2s; }
+  .app__in.is-focus { border-color: #2f5cf0; box-shadow: 0 0 0 3px rgba(47,92,240,.15); }
+  .app__mono { font-family: var(--font-mono); font-size: 11.5px; }
+  .app__sel { position: relative; } .app__sel::after { content: "▾"; position: absolute; right: 9px; color: #888; }
+  .app__acts { display: flex; align-items: center; gap: 10px; margin: 4px 0 0 68px; }
+  .app__btn, .sb__run { padding: 7px 12px; border-radius: 6px; background: #111; color: #fff; font-weight: 500; transition: transform .12s; }
+  .app__toast { color: #12855a; font-weight: 500; opacity: 0; transition: opacity .25s; } .app__toast.is-on { opacity: 1; }
+  .is-press { transform: scale(.95); }
+  .sb__stage { display: grid; place-items: center; height: 64px; border: 1px dashed #d8dae0; border-radius: 8px; background: #fff; }
+  .sb__btn { padding: 8px 16px; border-radius: 8px; background: #ff4785; color: #fff; font-weight: 500; transition: opacity .2s, padding .2s, font-size .2s; }
+  .sb__btn.is-off { opacity: .4; } .sb__btn.is-small { padding: 5px 11px; font-size: 11px; }
+  .sb__ctl { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #efefef; color: #555; }
+  .sb__ctl b { font-weight: 500; color: #111; font-family: var(--font-mono); font-size: 11px; }
+  .sb__sw { width: 26px; height: 15px; border-radius: 99px; background: #d5d7dc; position: relative; transition: background .2s; }
+  .sb__sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: #fff; transition: transform .2s; }
+  .sb__sw.is-on { background: #13a566; } .sb__sw.is-on::after { transform: translateX(11px); }
+  .sb__tests { display: flex; align-items: center; gap: 10px; margin-top: 4px; } .sb__res { color: #12855a; font-weight: 500; font-family: var(--font-mono); font-size: 11px; }
+  /* agent cursors in the style of cua-driver's: a lit arrow per session that glides on an arc, a ripple on each click, its name and what it is doing */
+  .cursors { position: absolute; inset: 0; pointer-events: none; }
+  .acur { position: absolute; left: 0; top: 0; width: 20px; height: 20px; transform: translate(var(--x, -40px), var(--y, -40px)); opacity: 0; transition: opacity .3s; will-change: transform; }
+  .acur.is-on { opacity: 1; }
+  .acur svg { width: 20px; height: 20px; overflow: visible; filter: drop-shadow(0 0 6px var(--c1)) drop-shadow(0 2px 3px rgba(0,0,0,.25)); transition: transform .12s; transform-origin: 3px 2.5px; }
+  .acur svg path { fill: var(--c2); stroke: #fff; stroke-width: 1.6; stroke-linejoin: round; }
+  .acur.is-click svg { transform: scale(.82); }
+  .acur b { position: absolute; left: 14px; top: 15px; padding: 2px 7px; border-radius: 999px; background: linear-gradient(135deg, var(--c1), var(--c2)); color: #fff; font-size: 10.5px; font-weight: 500; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+  .acur__act { position: absolute; left: 14px; top: 35px; padding: 2px 6px; border-radius: 5px; background: rgba(17,17,17,.82); color: #fff; font: normal 400 9.5px/1.3 var(--font-mono); white-space: nowrap; opacity: 0; transition: opacity .2s; }
+  .acur__act.is-on { opacity: 1; }
+  .acur.is-flip b, .acur.is-flip .acur__act { left: auto; right: 6px; }
+  .ripple { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; border: 2px solid var(--c1); pointer-events: none; animation: ripple .6s ease-out forwards; }
+  @keyframes ripple { from { transform: scale(.2); opacity: .9; } to { transform: scale(1.6); opacity: 0; } }
+  @media (max-width: 639px) { .pc-win { font-size: 9px; } .win__split { grid-template-columns: 1fr; } .pane--b, .win__tab--b { display: none; } .pane__body { padding: 10px 12px; gap: 6px; } .app__h { font-size: 14px; } .app__acts { margin-left: 0; } .acur__act { display: none; } }
 </style>
 <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 <script src="assets/backgrounds/backgrounds.js"></script>
@@ -187,27 +199,40 @@
         <p class="hero__lead">A logged-in Google Chrome that many agents drive at once, from any machine. You watch it live, and take over whenever you want.</p>
         <div class="btn-row"><a class="btn btn--primary" href="#install">Install paddock<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a></div>
       </div>
-      <div class="ly-collage span-8 start-5" role="img" aria-label="A paddock space's Chrome where the agents builder and tester and you share one tab, filling in an order on a local dev site, a terminal where an agent joins with a pairing code, and the paddock badge">
+      <div class="ly-collage span-8 start-5" role="img" aria-label="A paddock space's Chrome in split view: the agent builder fills in an order in one tab while the agent tester runs a component's tests in the other, and you watch on a local dev site, a terminal where an agent joins with a pairing code, and the paddock badge">
         <div class="ly-collage__set is-on">
-          <div class="ly-piece pc-shot pc-win" style="left: 0%; top: 0%; width: 78%; height: 78%">
-            <div class="win__bar"><span class="win__dots"><i></i><i></i><i></i></span><span class="win__tab"><i class="win__fav"></i>Orders · Acme admin</span><span class="win__tab win__tab--off">Storybook</span></div>
-            <div class="win__url"><span>localhost:5173/orders/1042</span><b class="win__lease">builder has this tab</b></div>
-            <div class="win__page">
-              <div class="app__side"><b>Acme admin</b><span>Dashboard</span><span class="is-on">Orders</span><span>Customers</span><span>Settings</span></div>
-              <div class="app__main">
-                <p class="app__crumb">Orders / #1042</p>
-                <p class="app__h">Order #1042</p>
-                <div class="app__row"><label>Customer</label><span class="app__in">Northwind Café</span></div>
-                <div class="app__row"><label>Status</label><span class="app__in app__sel">Shipped</span></div>
-                <div class="app__row"><label>Tracking</label><span class="app__in app__typing">1Z 999 AA1 0123 4567<i></i></span></div>
-                <span class="app__btn">Save order</span>
-                <span class="app__cursor cur--a" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2 1l11 7-5 1-2 5z" fill="#1a4be0" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg><b style="background:#1a4be0">builder</b></span>
-                <span class="app__cursor cur--b" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2 1l11 7-5 1-2 5z" fill="#0f9d58" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg><b style="background:#0f9d58">tester</b></span>
-                <span class="app__cursor cur--c" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2 1l11 7-5 1-2 5z" fill="#e5582b" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg><b style="background:#e5582b">you</b></span>
+          <div class="ly-piece pc-shot pc-win" style="left: 0%; top: 0%; width: 78%; height: 78%" data-space-demo>
+            <div class="win__bar"><span class="win__dots"><i></i><i></i><i></i></span><span class="win__tab"><i class="win__fav"></i>Orders · Acme admin</span><span class="win__tab win__tab--b"><i class="win__fav win__fav--b"></i>Button · Storybook</span></div>
+            <div class="win__split">
+              <div class="pane">
+                <div class="win__url"><span>localhost:5173/orders/1042</span><b class="lease lease--a">builder</b></div>
+                <div class="pane__body">
+                  <p class="app__crumb">Orders / #1042</p>
+                  <p class="app__h">Order #1042</p>
+                  <div class="app__row"><label>Customer</label><span class="app__in">Northwind Café</span></div>
+                  <div class="app__row"><label>Status</label><span class="app__in app__sel" data-t="status">Packed</span></div>
+                  <div class="app__row"><label>Tracking</label><span class="app__in app__mono" data-t="track"></span></div>
+                  <div class="app__acts"><span class="app__btn" data-t="save">Save order</span><span class="app__toast" data-t="saved">Saved</span></div>
+                </div>
+              </div>
+              <div class="pane pane--b">
+                <div class="win__url"><span>localhost:6006/button</span><b class="lease lease--b">tester</b></div>
+                <div class="pane__body">
+                  <p class="app__crumb">Components / Button</p>
+                  <div class="sb__stage"><span class="sb__btn" data-t="preview">Pay now</span></div>
+                  <div class="sb__ctl"><span>disabled</span><i class="sb__sw" data-t="sw"></i></div>
+                  <div class="sb__ctl"><span>size</span><b data-t="size">medium</b></div>
+                  <div class="sb__tests"><span class="sb__run" data-t="run">Run tests</span><span data-t="result" class="sb__res"></span></div>
+                </div>
               </div>
             </div>
+            <div class="cursors" aria-hidden="true">
+              <span class="acur" data-who="builder" style="--c1:#3b6bff;--c2:#1a3fd0"><svg viewBox="0 0 24 24"><path d="M3 2.5 20 11l-7.2 1.8L9 20z"/></svg><b>builder</b><i class="acur__act"></i></span>
+              <span class="acur" data-who="tester" style="--c1:#22c07a;--c2:#0b8a52"><svg viewBox="0 0 24 24"><path d="M3 2.5 20 11l-7.2 1.8L9 20z"/></svg><b>tester</b><i class="acur__act"></i></span>
+              <span class="acur acur--you" data-who="you" style="--c1:#ff8a4c;--c2:#e5582b"><svg viewBox="0 0 24 24"><path d="M3 2.5 20 11l-7.2 1.8L9 20z"/></svg><b>you</b><i class="acur__act"></i></span>
+            </div>
           </div>
-          <div class="ly-piece pc-term" style="left: 42%; top: 46%; width: 56%">
+          <div class="ly-piece pc-term" style="left: 50%; top: 66%; width: 48%">
             <div class="bar"><i></i><i></i><i></i></div>
             <span class="p">$</span> paddock join work --code 482913<br>
             <span class="ok">joined</span> work <span class="dim">as builder</span><br>
@@ -314,6 +339,7 @@
 </footer>
 
 <script type="module" src="assets/system.js"></script>
+<script type="module" src="js/space-demo.js"></script>
 <script type="module" src="assets/motion/motion.js"></script>
 <script type="module" src="assets/layout/layout.js"></script>
 </body>
