@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import * as logins from "./logins.js";
+import { watch } from "./watch.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "..");
@@ -501,11 +502,27 @@ const commands = {
     // Tell the mod how to run this CLI (for the video stream and Live view).
     mkdirSync(join(appHome, "data", "paddock"), { recursive: true });
     writeFileSync(join(appHome, "data", "paddock", "config.json"), JSON.stringify({ node: process.execPath, cli: fileURLToPath(import.meta.url) }, null, 2));
+    // A `paddock` command on PATH, so Herdr tabs can run `paddock watch`.
+    const shim = join(homedir(), ".local", "bin", "paddock");
+    const body = `#!/bin/sh\n# paddock (installed by \`paddock herdr\`)\nexec "${process.execPath}" "${fileURLToPath(import.meta.url)}" "$@"\n`;
+    if (existsSync(shim) && !readFileSync(shim, "utf8").includes("installed by `paddock herdr`")) console.log(`left ${shim} alone: it is not paddock's`);
+    else { mkdirSync(dirname(shim), { recursive: true }); writeFileSync(shim, body, { mode: 0o755 }); chmodSync(shim, 0o755); }
     writeRegistry(readRegistry());
     const r = spawnSync("herdr-app", ["check", dest], { encoding: "utf8" });
     if (r.error) console.log(`installed the mod at ${dest} (herdr-app not on PATH, so it was not checked)`);
     else if (r.status !== 0) die(`the mod failed Herdr's check:\n${(r.stderr || r.stdout).trim()}`);
-    else console.log(`installed the Herdr mod at ${dest}. In Herdr, open the command palette and run "Paddock: watch a space".`);
+    else console.log(`installed the Herdr mod at ${dest}. In Herdr, open the command palette: "Paddock: live video of a space" (smooth video) or "Paddock: space controls".`);
+  },
+
+  async watch(argv) {
+    const reg = readRegistry();
+    const owned = Object.entries(reg.spaces).filter(([, x]) => x.role !== "agent").map(([n]) => n);
+    const name = argv[0] ?? (owned.length === 1 ? owned[0] : die(owned.length ? `which space? ${owned.join(", ")}` : "no spaces you own on this machine; `paddock up <space>` starts one"));
+    const s = space(name);
+    if (s.role === "agent") die("watching needs the space token; agent keys cannot watch");
+    const c = (sp, path, init) => call(sp, path, init);
+    c.open = (sp) => commands.open([sp.name]);
+    await watch(s, { call: c });
   },
 
   async stream(argv) {
@@ -513,7 +530,8 @@ const commands = {
     // frames in --out, with --out/latest naming the newest. For viewers that
     // cannot decode video themselves, such as the Herdr app pane.
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
-      out: { type: "string" }, seconds: { type: "string", default: "590" }, quality: { type: "string", default: "4" },
+      out: { type: "string" }, seconds: { type: "string", default: "590" }, quality: { type: "string", default: "6" },
+      width: { type: "string" },
     } });
     const s = space(positionals[0] ?? die("usage: paddock stream <space> --out DIR [--seconds N]"));
     if (s.role === "agent") die("the live stream needs the space token; agent keys cannot watch it");
@@ -522,7 +540,9 @@ const commands = {
     const ws = new WebSocket(`${s.url.replace(/^http/, "ws")}/stream?view=1`, { protocols: ["nsl1"], headers: { authorization: `Bearer ${s.token}` } });
     ws.binaryType = "arraybuffer";
     const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "fatal", "-max_error_rate", "1", "-err_detect", "ignore_err", "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0",
-      "-f", "h264", "-i", "pipe:0", "-fps_mode", "passthrough", "-f", "image2pipe", "-c:v", "mjpeg", "-strict", "unofficial", "-q:v", values.quality, "pipe:1"], { stdio: ["pipe", "pipe", "inherit"] });
+      "-f", "h264", "-i", "pipe:0", "-fps_mode", "passthrough", "-threads", "1",
+      // Frames only as wide as the viewer draws them: smaller files load faster.
+      ...(values.width ? ["-vf", `scale=${Math.max(320, Math.min(3840, Number(values.width) & ~1))}:-2:flags=fast_bilinear`] : []), "-f", "image2pipe", "-c:v", "mjpeg", "-strict", "unofficial", "-q:v", values.quality, "pipe:1"], { stdio: ["pipe", "pipe", "inherit"] });
     ff.on("error", (e) => die(`ffmpeg: ${e.message} (install ffmpeg)`));
     const AUD = Buffer.from([0, 0, 0, 1, 0x09, 0xf0]);
     let n = 0, buf = Buffer.alloc(0);
@@ -541,7 +561,7 @@ const commands = {
         writeFileSync(join(out, "latest.tmp"), name);
         renameSync(join(out, "latest.tmp"), join(out, "latest"));
         written.push(name);
-        while (written.length > 8) rmSync(join(out, written.shift()), { force: true });
+        while (written.length > 12) rmSync(join(out, written.shift()), { force: true });
       }
     });
     const header = (type, gen, seq, len) => {
@@ -569,12 +589,24 @@ const commands = {
     await new Promise(() => {});
   },
 
+  async watch(argv) {
+    const reg = readRegistry();
+    const owned = Object.entries(reg.spaces).filter(([, x]) => x.role !== "agent").map(([n]) => n);
+    const name = argv[0] ?? (owned.length === 1 ? owned[0] : die(owned.length ? `which space? ${owned.join(", ")}` : "no spaces you own on this machine; `paddock up <space>` starts one"));
+    const s = space(name);
+    if (s.role === "agent") die("watching needs the space token; agent keys cannot watch");
+    const c = (sp, path, init) => call(sp, path, init);
+    c.open = (sp) => commands.open([sp.name]);
+    await watch(s, { call: c });
+  },
+
   async stream(argv) {
     // Decode a space's H.264 stream (screen-relay /stream?view=1) into JPEG
     // frames in --out, with --out/latest naming the newest. For viewers that
     // cannot decode video themselves, such as the Herdr app pane.
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
-      out: { type: "string" }, seconds: { type: "string", default: "590" }, quality: { type: "string", default: "4" },
+      out: { type: "string" }, seconds: { type: "string", default: "590" }, quality: { type: "string", default: "6" },
+      width: { type: "string" },
     } });
     const s = space(positionals[0] ?? die("usage: paddock stream <space> --out DIR [--seconds N]"));
     if (s.role === "agent") die("the live stream needs the space token; agent keys cannot watch it");
@@ -583,7 +615,9 @@ const commands = {
     const ws = new WebSocket(`${s.url.replace(/^http/, "ws")}/stream?view=1`, { protocols: ["nsl1"], headers: { authorization: `Bearer ${s.token}` } });
     ws.binaryType = "arraybuffer";
     const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "fatal", "-max_error_rate", "1", "-err_detect", "ignore_err", "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0",
-      "-f", "h264", "-i", "pipe:0", "-fps_mode", "passthrough", "-f", "image2pipe", "-c:v", "mjpeg", "-strict", "unofficial", "-q:v", values.quality, "pipe:1"], { stdio: ["pipe", "pipe", "inherit"] });
+      "-f", "h264", "-i", "pipe:0", "-fps_mode", "passthrough", "-threads", "1",
+      // Frames only as wide as the viewer draws them: smaller files load faster.
+      ...(values.width ? ["-vf", `scale=${Math.max(320, Math.min(3840, Number(values.width) & ~1))}:-2:flags=fast_bilinear`] : []), "-f", "image2pipe", "-c:v", "mjpeg", "-strict", "unofficial", "-q:v", values.quality, "pipe:1"], { stdio: ["pipe", "pipe", "inherit"] });
     ff.on("error", (e) => die(`ffmpeg: ${e.message} (install ffmpeg)`));
     const AUD = Buffer.from([0, 0, 0, 1, 0x09, 0xf0]);
     let n = 0, buf = Buffer.alloc(0);
@@ -602,7 +636,7 @@ const commands = {
         writeFileSync(join(out, "latest.tmp"), name);
         renameSync(join(out, "latest.tmp"), join(out, "latest"));
         written.push(name);
-        while (written.length > 8) rmSync(join(out, written.shift()), { force: true });
+        while (written.length > 12) rmSync(join(out, written.shift()), { force: true });
       }
     });
     const header = (type, gen, seq, len) => {
@@ -643,6 +677,7 @@ const commands = {
   paddock up <space> [--tailnet]        start a space here (--tailnet: reachable from your tailnet)
   paddock ls                            spaces this machine knows, with agents and leases
   paddock open <space>                  watch and take over in your browser
+  paddock watch [space]                 live video in this terminal (Herdr, Ghostty, Kitty)
   paddock discover                      spaces on your tailnet
   paddock join [space|space@host]       connect an agent. Always with a pairing code: --code from the
                                         owner, or show one for the owner to approve. Sets up Claude Code

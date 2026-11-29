@@ -3,7 +3,13 @@
   "focusable": true,
   "palette": [
     {
-      "title": "Paddock: watch a space",
+      "title": "Paddock: live video of a space",
+      "command": "tab.new",
+      "args": { "name": "paddock", "argv": ["paddock", "watch"] },
+      "words": "paddock space video desktop agents watch"
+    },
+    {
+      "title": "Paddock: space controls (agents, pairing)",
       "command": "tab.new",
       "args": { "name": "paddock", "mod": "paddock", "props": {} },
       "words": "paddock space shared desktop agents browser"

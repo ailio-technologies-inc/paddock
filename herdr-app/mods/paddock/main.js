@@ -8,10 +8,13 @@
 // Herdr's exec takes an argv array and never runs a shell.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec as runArgv, home, appHome, readTextFile, theme, checking, window, props, nextCommand } from "herdr";
+import { exec as runArgv, home, appHome, readTextFile, theme, checking, window, props, nextCommand, run } from "herdr";
 
 // Poll fast while someone interacts or the picture is changing, slowly when idle.
-const TICK_MS = 33;
+const TICK_MS = 16;
+// Frames kept stacked: Herdr shows nothing for an image until it has loaded,
+// so the frames underneath cover for the newest one while it loads.
+const STACK = 3;
 const FAST_MS = 66;   // ~15 fps
 const IDLE_MS = 600;
 const ACTIVE_FOR_MS = 2500;
@@ -50,7 +53,7 @@ export default class Paddock extends View {
   init(_props, cx) {
     this.spaces = [];
     this.space = null;
-    this.frame = null;      // path under appHome()
+    this.frames = [];       // newest last; paths under appHome(). Stacked so a frame still loading never shows blank.
     this.frameFile = null;  // absolute path of the shown frame
     this.lastSize = -1;
     this.seq = 0;
@@ -98,13 +101,23 @@ export default class Paddock extends View {
       let quickFails = 0;
       while (this.streaming && this.space === space) {
         const started = Date.now();
-        const r = await runArgv(this.cfg.node, [this.cfg.cli, "stream", space.name, "--out", this.streamDir, "--seconds", "590"], { timeout: 600000 }).catch((e) => ({ code: -1, stderr: String(e) }));
+        // Frames one pixel per point of pane width: a little soft on Retina, but
+        // much lighter for Herdr to load than full Retina resolution.
+        const width = Math.round(Math.min(this.desk.width, Math.max(640, this.fit().w || this.desk.width / 2)));
+        this.streamWidth = width;
+        const r = await runArgv(this.cfg.node, [this.cfg.cli, "stream", space.name, "--out", this.streamDir, "--seconds", "590", "--width", String(width)], { timeout: 600000 }).catch((e) => ({ code: -1, stderr: String(e) }));
         if (!this.streaming) break;
         if (Date.now() - started < 5000) {
           if (++quickFails >= 3) { this.streaming = false; this.streamFailed = (r.stderr || "").trim().split("\n").pop() || "stream unavailable"; cx.notify(); break; }
         } else quickFails = 0;
       }
     });
+  }
+
+  /** Add a frame on top; returns the frame that fell off the bottom, if any. */
+  pushFrame(path) {
+    this.frames.push(path);
+    return this.frames.length > STACK ? this.frames.shift() : null;
   }
 
   /** Show the newest streamed frame. */
@@ -115,7 +128,7 @@ export default class Paddock extends View {
       const latest = (await readTextFile(`${this.streamDir}/latest`))?.trim();
       if (latest && latest !== this.streamLatest) {
         this.streamLatest = latest;
-        this.frame = `data/paddock/${this.space.name}/stream/${latest}`;
+        this.pushFrame(`data/paddock/${this.space.name}/stream/${latest}`);
         this.message = "";
         cx.notify();
       }
@@ -123,8 +136,13 @@ export default class Paddock extends View {
     });
   }
 
-  openLiveView(cx) {
-    if (!this.cfg) { this.message = "run `paddock herdr` again to enable Live view"; cx.notify(); return; }
+  /** Smooth video: a terminal tab running `paddock watch` (Kitty graphics, drawn natively by Herdr). */
+  openVideo() {
+    run("tab.new", { name: `paddock: ${this.space.name}`, argv: ["paddock", "watch", this.space.name] });
+  }
+
+  openBrowser(cx) {
+    if (!this.cfg) { this.message = "run `paddock herdr` again to enable the browser view"; cx.notify(); return; }
     const space = this.space;
     cx.spawn(async () => { await runArgv(this.cfg.node, [this.cfg.cli, "open", space.name]); });
   }
@@ -171,14 +189,13 @@ export default class Paddock extends View {
         } else if (Number(r.stdout) === this.lastSize) {
           await runArgv("rm", ["-f", file]); // same size: almost surely the same picture
         } else {
-          const old = this.frameFile;
           this.lastChange = Date.now();
           this.lastSize = Number(r.stdout);
-          this.frame = name;
+          const dropped = this.pushFrame(name);
           this.frameFile = file;
           this.message = "";
           cx.notify();
-          if (old) await runArgv("rm", ["-f", old]);
+          if (dropped) await runArgv("rm", ["-f", `${appHome()}/${dropped}`]);
         }
       } catch (e) {
         this.message = String(e?.message ?? e);
@@ -332,7 +349,8 @@ export default class Paddock extends View {
       .when(!!st?.paused, (el) => el.child(div().px(6).rounded(4).bg(t.raised).text_color(t.foreground).text_size(11).child(`paused by ${st.paused.by}`)))
       .child(div().flex_1().text_size(11).text_color(t.dim).truncate().child(this.message || (this.interact ? "Keys and clicks go to the desktop · ctrl-] to stop" : this.streamFailed ? `screenshots (${this.streamFailed})` : "")))
       .child(this.button("interact", this.interact ? "Interacting" : "Interact", this.interact, (_e, cx) => { this.interact = !this.interact; if (this.interact) this.h.focus(); cx.notify(); }, t))
-      .child(this.button("live", "Live view", false, (_e, cx) => this.openLiveView(cx), t))
+      .child(this.button("live", "Live video", false, () => this.openVideo(), t))
+      .child(this.button("browser", "Browser", false, (_e, cx) => this.openBrowser(cx), t))
       .child(this.button("pair", "Pair agent", false, (_e, cx) => this.makeCode(cx), t))
       .child(this.button("pause", st?.paused ? "Resume agents" : "Pause agents", !!st?.paused, (_e, cx) => this.togglePause(cx), t));
 
@@ -359,7 +377,9 @@ export default class Paddock extends View {
       .on_mouse_down("right", (e, cx) => this.onMouse(e, true, cx))
       .on_mouse_up("right", (e, cx) => this.onMouse(e, false, cx))
       .on_scroll_wheel((e, cx) => this.onWheel(e, cx))
-      .child(this.frame ? image(this.frame).size_full() : div().size_full().flex().items_center().justify_center().text_color(t.muted).child("Connecting…"));
+      .children(this.frames.length
+        ? this.frames.map((f) => image(f).absolute().left(0).top(0).size_full())
+        : [div().size_full().flex().items_center().justify_center().text_color(t.muted).child("Connecting…")]);
 
     return v_flex().id("root").size_full().bg(t.canvas)
       .track_focus(this.h).on_key_down((e, cx) => this.onKey(e, cx))
