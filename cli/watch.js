@@ -97,15 +97,22 @@ export async function watch(space, { call }) {
     if (!timer) timer = setTimeout(() => { timer = null; if (queued) { const q = queued; queued = null; draw(...q); } }, Math.max(0, wait));
   };
 
+  // Watching uses a view-only stream; interacting reconnects with control, so
+  // input goes over the same socket and held buttons survive (drags work).
+  let streamControl = false;
+  const restartStream = () => { const old = stream; stream = null; old?.close(); };
   const startStream = () => {
     // Frames as wide as the image is drawn, at the terminal's pixel density.
     const maxWidth = Number(process.env.PADDOCK_WATCH_WIDTH) || Math.max(640, Math.min(3840, (out.columns || 80) * cell.w));
     debug("stream", `maxWidth=${maxWidth}`);
-    stream = openStream(space, { maxWidth, onFrame, onClose: (err) => {
+    streamControl = mode === "interact";
+    const mine = openStream(space, { maxWidth, control: streamControl, onFrame, onClose: (err) => {
       debug("closed", err?.message ?? "");
       if (err) message = err.message;
-      if (!quitting) setTimeout(startStream, 1000); // reconnect
+      if (quitting) return;
+      if (stream === mine || stream === null) { stream = null; setTimeout(() => { if (!stream && !quitting) startStream(); }, stream === null && !err ? 0 : 1000); }
     } });
+    stream = mine;
   };
 
   const statusLine = () => {
@@ -129,6 +136,7 @@ export async function watch(space, { call }) {
 
   const send = async (records) => {
     if (!records.length) return;
+    if (stream?.sendInput(records)) return;
     try {
       const r = await fetch(new URL("/input", space.url), { method: "POST", headers: { authorization: `Bearer ${space.token}` }, body: Buffer.concat(records) });
       if (!r.ok) { message = `input refused (${r.status})`; statusLine(); }
@@ -194,9 +202,23 @@ export async function watch(space, { call }) {
     const ms = [];
     s = s.replace(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g, (_, b, x, y, k) => { ms.push([Number(b), Number(x), Number(y), k === "m"]); return ""; });
     if (mode === "interact") {
-      if (s.includes("\x1d")) { mode = "watch"; s = s.replace(/\x1d/g, ""); statusLine(); }
+      if (s.includes("\x1d")) { mode = "watch"; s = s.replace(/\x1d/g, ""); statusLine(); restartStream(); }
       const recs = [];
-      for (const [b, x, y, r] of ms) recs.push(...mouse(b, x, y, r));
+      // Wheel ticks that arrive together become one scroll of their sum.
+      let wheel = null;
+      for (const [b, x, y, r] of ms) {
+        if (b === 64 || b === 65) {
+          const p = toDesk(x, y);
+          if (!p) continue;
+          const v = b === 64 ? 120 : -120;
+          if (wheel && wheel.x === p.x && wheel.y === p.y) wheel.value = Math.max(-1200, Math.min(1200, wheel.value + v));
+          else { if (wheel) recs.push(rec(6, wheel)); wheel = { code: 0, value: v, ...p }; }
+          continue;
+        }
+        if (wheel) { recs.push(rec(6, wheel)); wheel = null; }
+        recs.push(...mouse(b, x, y, r));
+      }
+      if (wheel) recs.push(rec(6, wheel));
       if (mode === "interact") recs.push(...keys(s));
       return send(recs);
     }
@@ -204,7 +226,7 @@ export async function watch(space, { call }) {
     const post = (path, body) => call(space, path, { method: "POST", body: JSON.stringify(body ?? {}), agent: by });
     try {
       if (s === "q" || s === "\x03") return quit();
-      if (s === "i") { mode = "interact"; message = ""; return statusLine(); }
+      if (s === "i") { mode = "interact"; message = ""; statusLine(); return restartStream(); }
       if (s === "p") { await post(status?.paused ? "/_paddock/api/resume" : "/_paddock/api/pause", { by }); return refresh(); }
       if (s === "c") { const r = await post("/_paddock/api/codes"); code = { code: r.code, until: Date.now() + r.expiresIn * 1000 }; return statusLine(); }
       if ((s === "a" || s === "d") && status?.pending?.length) { await post(`/_paddock/api/pair/${encodeURIComponent(status.pending[0].id)}/${s === "a" ? "approve" : "deny"}`); return refresh(); }

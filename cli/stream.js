@@ -1,13 +1,16 @@
-// A space's live video, decoded: screen-relay's H.264 stream (/stream?view=1,
-// which watches without taking input) through ffmpeg into raw RGB frames.
-// openStream calls onFrame(rgb, width, height) for each decoded frame.
+// A space's live video, decoded: screen-relay's H.264 stream through ffmpeg
+// into raw RGB frames. openStream calls onFrame(rgb, width, height) for each
+// decoded frame. With control: true it opens /stream?take=1, which also owns
+// the desktop's input: input records sent on it keep buttons and keys held
+// between messages, so drags work (POST /input releases them per request).
+// Without, /stream?view=1 only watches.
 import { spawn } from "node:child_process";
 
 const AUD = Buffer.from([0, 0, 0, 1, 0x09, 0xf0]); // ends an access unit so ffmpeg emits it at once
 
-function header(type, gen, seq) {
+function header(type, gen, seq, len = 0) {
   const h = Buffer.alloc(20);
-  h.write("NSL1", 0, "ascii"); h.writeUInt8(1, 4); h.writeUInt8(type, 5); h.writeUInt32BE(gen, 8); h.writeUInt32BE(seq, 12);
+  h.write("NSL1", 0, "ascii"); h.writeUInt8(1, 4); h.writeUInt8(type, 5); h.writeUInt32BE(gen, 8); h.writeUInt32BE(seq, 12); h.writeUInt32BE(len, 16);
   return h;
 }
 
@@ -15,10 +18,10 @@ function header(type, gen, seq) {
  * @param {{url: string, token: string}} space
  * @param {{ maxWidth?: number, onFrame: (rgb: Buffer, w: number, h: number) => void, onClose?: (err?: Error) => void }} opts
  */
-export function openStream(space, { maxWidth = 1600, onFrame, onClose }) {
-  const ws = new WebSocket(`${space.url.replace(/^http/, "ws")}/stream?view=1`, { protocols: ["nsl1"], headers: { authorization: `Bearer ${space.token}` } });
+export function openStream(space, { maxWidth = 1600, control = false, onFrame, onClose }) {
+  const ws = new WebSocket(`${space.url.replace(/^http/, "ws")}/stream?${control ? "take=1" : "view=1"}`, { protocols: ["nsl1"], headers: { authorization: `Bearer ${space.token}` } });
   ws.binaryType = "arraybuffer";
-  let ff = null, outW = 0, outH = 0, pending = Buffer.alloc(0), closed = false;
+  let ff = null, outW = 0, outH = 0, pending = Buffer.alloc(0), closed = false, gen = 1;
 
   const close = (err) => {
     if (closed) return;
@@ -52,7 +55,8 @@ export function openStream(space, { maxWidth = 1600, onFrame, onClose }) {
   ws.onmessage = (ev) => {
     const m = Buffer.from(ev.data);
     if (m.length < 20 || m.toString("ascii", 0, 4) !== "NSL1" || m.readUInt8(5) !== 1) return;
-    const gen = m.readUInt32BE(8), seq = m.readUInt32BE(12), len = m.readUInt32BE(16);
+    const seq = m.readUInt32BE(12), len = m.readUInt32BE(16);
+    gen = m.readUInt32BE(8);
     const p = m.subarray(20, 20 + len);
     if (!ff) startDecoder(p.readUInt16BE(0), p.readUInt16BE(2));
     ff.stdin.write(p.subarray(12));
@@ -61,5 +65,11 @@ export function openStream(space, { maxWidth = 1600, onFrame, onClose }) {
   };
   ws.onerror = () => close(new Error("could not open the video stream"));
   ws.onclose = () => close();
-  return { close };
+  /** Send 16-byte input records on this connection (control streams only). */
+  const sendInput = (records) => {
+    if (!control || ws.readyState !== 1) return false;
+    for (const r of records) ws.send(Buffer.concat([header(3, gen, 0, 16), r]));
+    return true;
+  };
+  return { close, sendInput };
 }
