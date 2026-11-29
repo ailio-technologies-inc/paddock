@@ -24,7 +24,11 @@ eval "$(dbus-launch --sh-syntax)"
 export DBUS_SESSION_BUS_ADDRESS
 export GTK_MODULES=gail:atk-bridge NO_AT_BRIDGE=0 ACCESSIBILITY_ENABLED=1
 
-export SCREEN_RELAY_RESOLUTION="${PADDOCK_RESOLUTION:-1600x1000}"
+# HiDPI by default: a 2880x1800 screen drawn at 2x looks like 1440x900, but
+# stays sharp on Retina viewers instead of being stretched. PADDOCK_SCALE=1
+# with PADDOCK_RESOLUTION=1600x1000 gives the old, lighter setup.
+export PADDOCK_SCALE="${PADDOCK_SCALE:-2}"
+export SCREEN_RELAY_RESOLUTION="${PADDOCK_RESOLUTION:-2880x1800}"
 screen-relay up -d --json > "$PADDOCK_RUN/relay-up.json"
 
 # Adopt the desktop session's environment (display, X authority, its D-Bus and
@@ -37,6 +41,12 @@ let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
 . "$PADDOCK_RUN/session.env"
 # The XFCE session starts the accessibility bus; make sure toolkits publish to it.
 dbus-send --session --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set string:org.a11y.Status string:IsEnabled variant:boolean:true 2>/dev/null || true
+
+# Scale the desktop itself (panel, GTK apps) to match.
+if [ "$PADDOCK_SCALE" != "1" ]; then
+  xfconf-query -c xsettings -p /Gdk/WindowScalingFactor -n -t int -s "$PADDOCK_SCALE" 2>/dev/null || true
+  xfconf-query -c xsettings -p /Xft/DPI -n -t int -s $((96 * PADDOCK_SCALE)) 2>/dev/null || true
+fi
 
 cua-driver telemetry disable >/dev/null 2>&1 || true
 cua-driver serve --socket "$PADDOCK_RUN/cua.sock" --pid-file "$PADDOCK_RUN/cua.pid" \

@@ -39,7 +39,7 @@ export function openStream(space, { maxWidth = 1600, control = false, onFrame, o
     ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "fatal", "-max_error_rate", "1", "-err_detect", "ignore_err",
       "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0", "-f", "h264", "-i", "pipe:0",
       "-fps_mode", "passthrough", "-threads", "1",
-      ...(outW !== w ? ["-vf", `scale=${outW}:${outH}:flags=fast_bilinear`] : []),
+      ...(outW !== w ? ["-vf", `scale=${outW}:${outH}:flags=bicubic`] : []),
       "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] });
     ff.on("error", (e) => close(new Error(`ffmpeg: ${e.message} (install ffmpeg)`)));
     ff.on("exit", () => close());

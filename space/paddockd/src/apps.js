@@ -33,6 +33,7 @@ const builtin = [
       "--use-angle=swiftshader",
       "--enable-unsafe-swiftshader",
       "--ignore-gpu-blocklist",
+      `--force-device-scale-factor=${process.env.PADDOCK_SCALE ?? "2"}`,
     ],
     autostart: true,
     keepAlive: true,
@@ -66,7 +67,7 @@ function loadCatalog() {
   return byName;
 }
 
-const env = () => ({ ...process.env, ...config.sessionEnv, GTK_MODULES: "gail:atk-bridge", NO_AT_BRIDGE: "0" });
+const env = () => ({ ...process.env, ...config.sessionEnv, GTK_MODULES: "gail:atk-bridge", NO_AT_BRIDGE: "0", GDK_SCALE: process.env.PADDOCK_SCALE ?? "2" });
 
 /** @type {Map<string, {proc: import('node:child_process').ChildProcess, started: number}>} */
 const running = new Map();
