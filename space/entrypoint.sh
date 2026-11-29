@@ -49,7 +49,7 @@ if [ "$PADDOCK_SCALE" != "1" ]; then
   gdk_scale=$(awk -v s="$PADDOCK_SCALE" 'BEGIN { printf "%d", (s == int(s)) ? s : 1 }')
   dpi=$(awk -v s="$PADDOCK_SCALE" -v g="$gdk_scale" 'BEGIN { printf "%d", 96 * s / g }')
   xfconf-query -c xsettings -p /Gdk/WindowScalingFactor -n -t int -s "$gdk_scale" 2>/dev/null || true
-  xfconf-query -c xsettings -p /Xft/DPI -n -t int -s "$((dpi * 1024))" 2>/dev/null || xfconf-query -c xsettings -p /Xft/DPI -n -t int -s "$dpi" 2>/dev/null || true
+  xfconf-query -c xsettings -p /Xft/DPI -n -t int -s "$dpi" 2>/dev/null || true
 fi
 
 cua-driver telemetry disable >/dev/null 2>&1 || true
