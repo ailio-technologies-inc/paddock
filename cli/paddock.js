@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // paddock: run shared desktops ("spaces") that agents and people use together.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { homedir, hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -25,6 +25,21 @@ function writeRegistry(r) {
   mkdirSync(dirname(registryFile), { recursive: true, mode: 0o700 });
   writeFileSync(registryFile, JSON.stringify(r, null, 2) + "\n", { mode: 0o600 });
   chmodSync(registryFile, 0o600);
+  writeCurlConfigs(r);
+}
+
+// One curl config per space (header with its token), so other tools such as
+// the Herdr app mod can fetch from a space without the token on a command line.
+function writeCurlConfigs(r) {
+  const dir = join(dirname(registryFile), "curl");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  for (const [name, s] of Object.entries(r.spaces)) {
+    const f = join(dir, `${name}.conf`);
+    writeFileSync(f, `header = "Authorization: Bearer ${s.token}"\n`, { mode: 0o600 });
+    chmodSync(f, 0o600);
+  }
+  for (const f of readdirSync(dir)) if (f.endsWith(".conf") && !r.spaces[f.slice(0, -5)]) rmSync(join(dir, f), { force: true });
 }
 function space(name) {
   const s = readRegistry().spaces[name];
@@ -72,6 +87,77 @@ function tailnetIp() {
 function openUrl(u) {
   const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
   spawn(cmd, [u], { stdio: "ignore", detached: true, shell: process.platform === "win32" }).unref();
+}
+
+// ---- joining ------------------------------------------------------------------------
+
+/** Spaces on the tailnet: every online peer (and this machine) on ports 7700-7703. */
+async function discover() {
+  let st;
+  try { st = JSON.parse(execFileSync("tailscale", ["status", "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch { st = null; }
+  const hosts = [];
+  const add = (n) => { const ip = (n?.TailscaleIPs ?? []).find((x) => x.includes(".")); if (ip && (n.Online !== false)) hosts.push({ ip, host: (n.HostName || n.DNSName || ip).split(".")[0] }); };
+  if (st) { add({ ...st.Self, Online: true }); for (const p of Object.values(st.Peer ?? {})) add(p); }
+  hosts.push({ ip: "127.0.0.1", host: "this machine" });
+  const known = new Set(Object.values(readRegistry().spaces).map((x) => x.url));
+  const probes = hosts.flatMap((h) => [7700, 7701, 7702, 7703].map(async (port) => {
+    const url = `http://${h.ip}:${port}`;
+    try {
+      const r = await fetch(`${url}/_paddock/healthz`, { signal: AbortSignal.timeout(900) });
+      const j = await r.json();
+      return j?.paddock ? { space: j.space, url, host: h.host, known: known.has(url) } : null;
+    } catch { return null; }
+  }));
+  const seen = new Set();
+  return (await Promise.all(probes)).filter(Boolean).filter((f) => !seen.has(f.space + f.url) && seen.add(f.space + f.url));
+}
+
+/** Ask a space to let this agent in; with an invite it is immediate, otherwise wait for a person. */
+async function pairWith(url, agent, invite) {
+  const body = { agent, machine: hostname().split(".")[0], client: `paddock-cli ${process.version}`, invite: invite || undefined };
+  const r = await fetch(`${url}/_paddock/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) die(j.error ?? `the space refused: ${r.status}`);
+  if (j.status === "approved") { console.error(`joined ${j.space} as ${j.agent}`); return j.key; }
+  console.error(`Asked ${j.space} to let ${agent} in. Code: ${j.code}`);
+  console.error(`Approve it on the space's page, in the Herdr pane, or with: paddock approve ${j.space} ${j.code}`);
+  const end = Date.now() + (j.expiresIn ?? 600) * 1000;
+  while (Date.now() < end) {
+    await new Promise((res) => setTimeout(res, 2000));
+    const p = await fetch(`${url}/_paddock/pair/${j.id}?secret=${j.secret}`).then((x) => x.json()).catch(() => ({ status: "pending" }));
+    if (p.status === "approved") { console.error(`approved: ${agent} is in ${j.space}`); return p.key; }
+    if (p.status === "denied") die("the request was denied");
+    if (p.status === "expired") die("the request expired before anyone approved it");
+  }
+  die("nobody approved the request in time");
+}
+
+async function decideCli(argv, approve) {
+  const [name, which] = argv;
+  const s = space(name ?? die(`usage: paddock ${approve ? "approve" : "deny"} <space> [code]`));
+  let id = which;
+  if (!id) {
+    const { pending } = await call(s, "/_paddock/api/pair");
+    if (pending.length !== 1) die(pending.length ? `${pending.length} requests are waiting; give the code (\`paddock requests ${s.name}\`)` : `nobody is waiting to join ${s.name}`);
+    id = pending[0].id;
+  }
+  const r = await call(s, `/_paddock/api/pair/${encodeURIComponent(id)}/${approve ? "approve" : "deny"}`, { method: "POST", agent: `person@${hostname().split(".")[0]}` });
+  console.log(`${approve ? "approved" : "denied"} ${r.agent}`);
+}
+
+function configureClient(client, scope, name, url, key) {
+  const server = `paddock-${name}`;
+  const mcp = `${url}/mcp`;
+  if (client === "claude") {
+    spawnSync("claude", ["mcp", "remove", "-s", scope, server], { stdio: "ignore" });
+    const r = spawnSync("claude", ["mcp", "add", "--transport", "http", "-s", scope, server, mcp, "-H", `Authorization: Bearer ${key}`], { encoding: "utf8" });
+    if (r.status !== 0) die(`claude mcp add failed: ${(r.stderr || r.stdout).trim()}`);
+    console.log(`Claude Code now has MCP server ${server} (scope ${scope}). New Claude sessions get the space's tools.`);
+  } else if (client === "codex") {
+    console.log(`# add to ~/.codex/config.toml\n[mcp_servers.${server.replace(/-/g, "_")}]\nurl = "${mcp}"\nhttp_headers = { "Authorization" = "Bearer ${key}" }`);
+  } else {
+    console.log(JSON.stringify({ mcpServers: { [server]: { type: "http", url: mcp, headers: { Authorization: `Bearer ${key}` } } } }, null, 2));
+  }
 }
 
 // ---- commands ---------------------------------------------------------------------
@@ -183,25 +269,91 @@ const commands = {
     if (base === s.url) console.log(`opened ${s.name} in your browser`);
   },
 
+  async discover() {
+    const found = await discover();
+    if (!found.length) return console.log("no paddock spaces found on your tailnet (ports 7700-7703).");
+    for (const f of found) console.log(`${f.space.padEnd(20)} ${f.url.padEnd(28)} on ${f.host}${f.known ? "  (known here)" : ""}`);
+  },
+
   async join(argv) {
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
       agent: { type: "string" }, client: { type: "string", default: "claude" }, scope: { type: "string", default: "user" },
+      invite: { type: "string" }, "no-client": { type: "boolean" },
     } });
-    const s = space(positionals[0] ?? die("usage: paddock join <space> [--agent NAME] [--client claude|codex|json] [--scope user|project|local]"));
-    const agent = values.agent ?? `${hostname().split(".")[0]}`;
-    const url = `${s.url}/mcp`;
-    const server = `paddock-${s.name}`;
-    if (values.client === "claude") {
-      spawnSync("claude", ["mcp", "remove", "-s", values.scope, server], { stdio: "ignore" });
-      const r = spawnSync("claude", ["mcp", "add", "--transport", "http", "-s", values.scope, server, url,
-        "-H", `Authorization: Bearer ${s.token}`, "-H", `X-Paddock-Agent: ${agent}`], { encoding: "utf8" });
-      if (r.status !== 0) die(`claude mcp add failed: ${(r.stderr || r.stdout).trim()}`);
-      console.log(`Claude Code now has MCP server ${server} (agent name "${agent}", scope ${values.scope}). New Claude sessions see it; tools are cua-driver's plus paddock_*.`);
-    } else if (values.client === "codex") {
-      console.log(`# add to ~/.codex/config.toml\n[mcp_servers.${server.replace(/-/g, "_")}]\nurl = "${url}"\nhttp_headers = { "Authorization" = "Bearer ${s.token}", "X-Paddock-Agent" = "${agent}" }`);
+    const agent = values.agent ?? hostname().split(".")[0];
+    const target = positionals[0];
+    const reg = readRegistry();
+    let name, url, key;
+
+    if (target?.startsWith("paddock://")) {
+      // An invite link from `paddock invite`: joins at once.
+      const u = new URL(target.replace(/^paddock:/, "http:"));
+      name = decodeURIComponent(u.pathname.replace(/^\//, "")) || "space";
+      url = `http://${u.host}`;
+      key = await pairWith(url, agent, u.searchParams.get("invite") ?? values.invite);
+    } else if (target && reg.spaces[target]) {
+      const s = { name: target, ...reg.spaces[target] };
+      name = target; url = s.url;
+      if (s.role === "agent") key = s.token;
+      else {
+        // We hold the space token: mint this agent its own key with a one-use invite.
+        const inv = await call(s, "/_paddock/api/invites", { method: "POST", body: JSON.stringify({ uses: 1, ttl_s: 120, agent }) });
+        key = await pairWith(url, agent, inv.invite);
+      }
     } else {
-      console.log(JSON.stringify({ mcpServers: { [server]: { type: "http", url, headers: { Authorization: `Bearer ${s.token}`, "X-Paddock-Agent": agent } } } }, null, 2));
+      // Find spaces on the tailnet and ask to join one.
+      const found = (await discover()).filter((f) => !target || f.space === target);
+      if (!found.length) die(target ? `no space named ${target} found on your tailnet` : "no paddock spaces found on your tailnet. Is one running with --tailnet?");
+      if (found.length > 1) die(`several spaces found; say which:\n${found.map((f) => `  paddock join ${f.space}    (${f.url})`).join("\n")}`);
+      name = found[0].space; url = found[0].url;
+      key = await pairWith(url, agent, values.invite);
     }
+
+    if (!reg.spaces[name] || reg.spaces[name].role === "agent") {
+      reg.spaces[name] = { url, token: key, role: "agent", agent };
+      writeRegistry(reg);
+    }
+    if (values["no-client"]) return console.log(`${agent} can use ${name}. Its key is in ${registryFile}.`);
+    configureClient(values.client, values.scope, name, url, key);
+  },
+
+  async invite(argv) {
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
+      uses: { type: "string", default: "1" }, ttl: { type: "string", default: "15m" }, agent: { type: "string" },
+    } });
+    const s = space(positionals[0] ?? die("usage: paddock invite <space> [--uses N] [--ttl 15m] [--agent NAME]"));
+    if (s.role === "agent") die(`you joined ${s.name} as an agent; only its owner can invite.`);
+    if (isLoopback(s.url)) die(`${s.name} listens on this machine only, so an invite would not work elsewhere. Use \`paddock up ${s.name} --tailnet\`.`);
+    const ttl = String(values.ttl).match(/^(\d+)([smhd]?)$/) ?? die("--ttl like 90s, 15m, 2h or 1d");
+    const ttl_s = Number(ttl[1]) * ({ s: 1, m: 60, h: 3600, d: 86400 }[ttl[2] || "s"]);
+    const r = await call(s, "/_paddock/api/invites", { method: "POST", body: JSON.stringify({ uses: Number(values.uses), ttl_s, agent: values.agent }) });
+    const host = new URL(s.url).host;
+    console.error(`Invite for ${s.name}: ${r.uses} use${r.uses === 1 ? "" : "s"}, valid ${values.ttl}. Whoever runs it joins as an agent (not with your space token).`);
+    console.log(`paddock join 'paddock://${host}/${encodeURIComponent(s.name)}?invite=${r.invite}'${values.agent ? "" : " --agent <name>"}`);
+  },
+
+  async requests(argv) {
+    const s = space(argv[0] ?? die("usage: paddock requests <space>"));
+    const { pending } = await call(s, "/_paddock/api/pair");
+    if (!pending.length) return console.log(`nobody is waiting to join ${s.name}`);
+    for (const r of pending) console.log(`${r.code}  ${r.agent}${r.machine ? ` on ${r.machine}` : ""}${r.client ? ` (${r.client})` : ""}   paddock approve ${s.name} ${r.code}`);
+  },
+
+  async approve(argv) { await decideCli(argv, true); },
+  async deny(argv) { await decideCli(argv, false); },
+
+  async agents(argv) {
+    const s = space(argv[0] ?? die("usage: paddock agents <space>"));
+    const { keys } = await call(s, "/_paddock/api/agents");
+    if (!keys.length) return console.log(`no agent keys for ${s.name}`);
+    for (const k of keys) console.log(`${k.id}  ${k.name.padEnd(20)} ${(k.machine || "").padEnd(18)} since ${k.created.slice(0, 16)}${k.lastSeen ? `  last seen ${k.lastSeen.slice(0, 16)}` : ""}`);
+  },
+
+  async revoke(argv) {
+    const [name, id] = argv;
+    const s = space(name ?? die("usage: paddock revoke <space> <key id or agent name>"));
+    const r = await call(s, `/_paddock/api/agents/${encodeURIComponent(id ?? die("which key? `paddock agents <space>` lists them"))}`, { method: "DELETE" });
+    console.log(`revoked ${r.revoked}'s key for ${s.name}; its open sessions were closed`);
   },
 
   async share(argv) {
@@ -308,6 +460,19 @@ const commands = {
     console.log(`removed ${s.name}${s.local ? (values.purge ? " and its data (logins, profiles, log)" : " (data volume kept; --purge deletes it)") : " from this machine's list"}`);
   },
 
+  async herdr() {
+    // Install the Herdr app mod and make sure every space has its curl config.
+    const appHome = process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app");
+    if (!existsSync(appHome)) die(`the Herdr app's folder is not at ${appHome}`);
+    const dest = join(appHome, "mods", "paddock");
+    cpSync(join(repo, "herdr-app", "mods", "paddock"), dest, { recursive: true });
+    writeRegistry(readRegistry());
+    const r = spawnSync("herdr-app", ["check", dest], { encoding: "utf8" });
+    if (r.error) console.log(`installed the mod at ${dest} (herdr-app not on PATH, so it was not checked)`);
+    else if (r.status !== 0) die(`the mod failed Herdr's check:\n${(r.stderr || r.stdout).trim()}`);
+    else console.log(`installed the Herdr mod at ${dest}. In Herdr, open the command palette and run "Paddock: watch a space".`);
+  },
+
   async build() {
     const r = spawnSync(dockerCmd[0], [...dockerCmd.slice(1), "build", "-t", DEFAULT_IMAGE, join(repo, "space")], { stdio: "inherit" });
     process.exit(r.status ?? 1);
@@ -317,12 +482,18 @@ const commands = {
     console.log(`paddock: shared desktops for agents and people
 
   paddock build                         build the space image
+  paddock herdr                         add the paddock pane to the Herdr app
   paddock up <space> [--tailnet]        start a space here (--tailnet: reachable from your tailnet)
   paddock ls                            spaces this machine knows, with agents and leases
   paddock open <space>                  watch and take over in your browser
-  paddock join <space> [--agent NAME]   give Claude Code (or --client codex|json) this space's tools
-  paddock share <space>                 the command that adds this space on another machine
-  paddock add <space> <url>             add a space shared with you (token on stdin)
+  paddock discover                      spaces on your tailnet
+  paddock join [space|invite link]      connect an agent: finds the space, asks to join, sets up
+                                        Claude Code (--client codex|json, --agent NAME, --no-client)
+  paddock invite <space> [--uses N]     a link that joins an agent at once (for spawned agents)
+  paddock requests|approve|deny <space> agents waiting to join; let them in or not
+  paddock agents <space>                agent keys    paddock revoke <space> <key|name>
+  paddock share <space>                 the owner command for another person's machine (space token)
+  paddock add <space> <url>             add a space with its token (on stdin)
   paddock logins <space> --sites a,b    copy your Chrome logins for those sites into the space
   paddock logins --list | --profiles    sites with logins / Chrome profiles on this Mac
   paddock pause|resume <space>          stop or restart agent input

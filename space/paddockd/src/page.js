@@ -40,6 +40,9 @@ export function pageHtml(space) {
   .ev .t { color:var(--dim); font-size:11px; float:right; }
   .ev.bad .what { color:var(--bad); }
   .ev.note .what { color:var(--accent); }
+  #requests li { flex-wrap:wrap; }
+  .code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size:15px; letter-spacing:.12em; font-weight:650; }
+  button.ok { background:var(--accent); color:#111; border-color:var(--accent); }
   @media (max-width: 800px) { .app { grid-template-columns: 1fr; grid-template-rows: 60vh 1fr; } aside { border-left:0; border-top:1px solid var(--line); } }
 </style>
 </head>
@@ -54,6 +57,7 @@ export function pageHtml(space) {
       <h1>${name} <small>paddock space</small></h1>
       <button id="pause" title="Stop agent input so you can take over. Their reads keep working.">Pause agents</button>
     </header>
+    <section id="requests-box" style="display:none"><h2>Wants to join</h2><ul id="requests"></ul></section>
     <section><h2>Agents</h2><ul id="agents"></ul></section>
     <section><h2>Leases</h2><ul id="leases"></ul></section>
     <section style="border-bottom:0;padding-bottom:0"><h2>Activity</h2></section>
@@ -104,6 +108,11 @@ function describe(e) {
     case "lease.expired": return "lease expired on " + e.resource;
     case "space.paused": return "paused agents" + (e.reason ? " — " + e.reason : "");
     case "space.resumed": return "resumed agents";
+    case "pair.requested": return "asks to join" + (e.machine ? " from " + e.machine : "") + " (code " + e.code + ")";
+    case "pair.approved": return "was let in by " + e.by;
+    case "pair.denied": return "was turned away by " + e.by;
+    case "pair.invited": return "joined with an invite" + (e.machine ? " from " + e.machine : "");
+    case "agent.key.revoked": return "key revoked by " + e.by;
     case "logins.imported": return "imported logins for " + (e.sites ?? []).join(", ");
     case "app.open": return "opened " + e.app + (e.url ? " " + e.url : "");
     case "app.started": return e.app + " started";
@@ -118,9 +127,24 @@ function addEvent(e, top = true) {
   while ($("feed").children.length > 300) $("feed").lastChild.remove();
 }
 
+function renderRequests(rs) {
+  $("requests-box").style.display = rs.length ? "block" : "none";
+  list("requests", rs, "", (r) => {
+    const li = el("li");
+    const who = el("span", null, r.agent + (r.machine ? " on " + r.machine : ""));
+    const ok = el("button", "ok", "Approve"), no = el("button", null, "Deny");
+    ok.onclick = () => decide(r.id, "approve"); no.onclick = () => decide(r.id, "deny");
+    li.append(who, el("span", "dim", "code"), el("span", "code", r.code), ok, no);
+    return li;
+  });
+}
+async function decide(id, what) {
+  await fetch("/_paddock/api/pair/" + encodeURIComponent(id) + "/" + what, { method: "POST" });
+  refresh();
+}
 async function refresh() {
   const s = await fetch("/_paddock/api/status").then((r) => r.json());
-  renderAgents(s.agents); renderLeases(s.leases); renderPause(s.paused);
+  renderAgents(s.agents); renderLeases(s.leases); renderPause(s.paused); renderRequests(s.pending ?? []);
 }
 $("pause").onclick = async () => {
   await fetch(paused ? "/_paddock/api/resume" : "/_paddock/api/pause", { method:"POST", headers:{ "content-type":"application/json" }, body: JSON.stringify({ by:"person" }) });
@@ -136,6 +160,7 @@ $("pause").onclick = async () => {
   es.addEventListener("activity", (m) => { const e = JSON.parse(m.data); addEvent(e); if (/^agent\\./.test(e.kind)) refresh(); });
   es.addEventListener("leases", (m) => renderLeases(JSON.parse(m.data)));
   es.addEventListener("pause", (m) => renderPause(JSON.parse(m.data)));
+  es.addEventListener("pair", (m) => renderRequests(JSON.parse(m.data)));
 })();
 </script>
 </body>

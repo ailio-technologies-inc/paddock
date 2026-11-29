@@ -213,16 +213,17 @@ async function callPaddockTool(name, args, agent) {
 /** @type {Map<string, StreamableHTTPServerTransport>} */
 const sessions = new Map();
 
-function agentName(req, initParams, sessionId) {
+function agentName(req, initParams, sessionId, who) {
+  if (who?.role === "agent") return who.name; // an agent key decides the name
   const fromHeader = req.headers["x-paddock-agent"];
   if (fromHeader) return String(fromHeader).slice(0, 64);
   const client = initParams?.clientInfo?.name ?? "agent";
   return `${client}-${sessionId.slice(0, 4)}`;
 }
 
-async function openSession(req, initParams) {
+async function openSession(req, initParams, who) {
   const sessionId = randomUUID();
-  const agent = agentName(req, initParams, sessionId);
+  const agent = agentName(req, initParams, sessionId, who);
   const client = initParams?.clientInfo ? `${initParams.clientInfo.name} ${initParams.clientInfo.version ?? ""}`.trim() : undefined;
 
   const upstream = new StreamableHTTPServerTransport({
@@ -352,6 +353,7 @@ async function openSession(req, initParams) {
 
   await driver.start();
   sessions.set(sessionId, upstream);
+  upstream.paddockKeyId = who?.keyId;
   state.agents.set(sessionId, { id: sessionId, agent, client, connected: new Date().toISOString() });
   state.log({ kind: "agent.joined", agent, client });
   return upstream;
@@ -364,7 +366,7 @@ async function readJson(req) {
   return s ? JSON.parse(s) : undefined;
 }
 
-export async function handleMcp(req, res) {
+export async function handleMcp(req, res, who) {
   const sid = req.headers["mcp-session-id"];
   let body;
   if (req.method === "POST") {
@@ -380,9 +382,14 @@ export async function handleMcp(req, res) {
       res.writeHead(sid ? 404 : 400, { "content-type": "application/json" });
       return res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: sid ? "unknown session; initialize again" : "initialize first" }, id: null }));
     }
-    transport = await openSession(req, init.params);
+    transport = await openSession(req, init.params, who);
   }
   await transport.handleRequest(req, res, body);
+}
+
+/** End every live session that uses a revoked agent key. */
+export function closeSessionsForKey(keyId) {
+  for (const t of sessions.values()) if (t.paddockKeyId && t.paddockKeyId === keyId) t.close().catch(() => {});
 }
 
 export function closeAllSessions() {

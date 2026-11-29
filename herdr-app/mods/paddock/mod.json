@@ -1,0 +1,12 @@
+{
+  "place": "none",
+  "focusable": true,
+  "palette": [
+    {
+      "title": "Paddock: watch a space",
+      "command": "tab.new",
+      "args": { "name": "paddock", "mod": "paddock", "props": {} },
+      "words": "paddock space shared desktop agents browser"
+    }
+  ]
+}

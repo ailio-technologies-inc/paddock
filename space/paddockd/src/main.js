@@ -11,8 +11,9 @@ import { timingSafeEqual } from "node:crypto";
 import { config } from "./config.js";
 import * as state from "./state.js";
 import { apps } from "./apps.js";
-import { handleMcp, closeAllSessions } from "./mcp.js";
+import { handleMcp, closeAllSessions, closeSessionsForKey } from "./mcp.js";
 import { pageHtml } from "./page.js";
+import * as pair from "./pair.js";
 
 const COOKIE = "paddock_token";
 
@@ -28,10 +29,27 @@ function cookieToken(req) {
   return m ? decodeURIComponent(m[1]) : null;
 }
 
-function authorized(req) {
+function bearer(req) {
   const auth = req.headers.authorization ?? "";
-  if (auth.startsWith("Bearer ") && tokenOk(auth.slice(7).trim())) return true;
-  return tokenOk(cookieToken(req));
+  return auth.startsWith("Bearer ") ? auth.slice(7).trim() : null;
+}
+
+/** Who is calling: a person with the space token ("owner"), an agent with its own key, or nobody. */
+function identify(req) {
+  const t = bearer(req);
+  if (tokenOk(t) || tokenOk(cookieToken(req))) return { role: "owner" };
+  const k = pair.agentForKey(t);
+  return k ? { role: "agent", name: k.name, keyId: k.id } : null;
+}
+
+// What an agent key may do: the agent tools, and reading and writing the
+// shared log and leases. Everything else needs the space token.
+function agentAllowed(req, path) {
+  if (path === "/mcp") return true;
+  if (req.method === "GET" && ["/_paddock/api/status", "/_paddock/api/activity"].includes(path)) return true;
+  if (req.method === "POST" && ["/_paddock/api/note", "/_paddock/api/leases", "/_paddock/api/open"].includes(path)) return true;
+  if (req.method === "DELETE" && path === "/_paddock/api/leases") return true;
+  return false;
 }
 
 function json(res, code, body) {
@@ -85,9 +103,9 @@ function proxyUpgrade(req, socket, head) {
 
 // ---- API -----------------------------------------------------------------------
 
-async function api(req, res, url) {
+async function api(req, res, url, who) {
   const p = url.pathname.replace(/^\/_paddock\/api/, "");
-  const by = String(req.headers["x-paddock-agent"] ?? "person");
+  const by = who.role === "agent" ? who.name : String(req.headers["x-paddock-agent"] ?? "person");
   if (req.method === "GET" && p === "/status") {
     return json(res, 200, { space: config.space, agents: state.agentsList(), leases: state.listLeases(), paused: state.paused(), apps: await apps.status() });
   }
@@ -95,7 +113,7 @@ async function api(req, res, url) {
   if (req.method === "GET" && p === "/events") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
     const send = (type) => (data) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
-    const handlers = { activity: send("activity"), leases: send("leases"), pause: send("pause") };
+    const handlers = { activity: send("activity"), leases: send("leases"), pause: send("pause"), pair: send("pair") };
     for (const [k, f] of Object.entries(handlers)) state.events.on(k, f);
     const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
     req.on("close", () => { clearInterval(ping); for (const [k, f] of Object.entries(handlers)) state.events.off(k, f); });
@@ -133,6 +151,23 @@ async function api(req, res, url) {
     return json(res, 200, { ...r, sites });
   }
   if (req.method === "GET" && p === "/cookies/domains") return json(res, 200, { domains: await apps.listBrowserCookieDomains() });
+  // Joining: pending requests, approvals, invites and agent keys.
+  if (req.method === "GET" && p === "/pair") return json(res, 200, { pending: pair.publicPending() });
+  let m;
+  if (req.method === "POST" && (m = p.match(/^\/pair\/([^/]+)\/(approve|deny)$/))) {
+    const r = pair.decide(decodeURIComponent(m[1]), m[2] === "approve", by);
+    return json(res, r.ok ? 200 : 404, r);
+  }
+  if (req.method === "POST" && p === "/invites") {
+    const b = await readJson(req);
+    return json(res, 200, pair.createInvite({ ...b, by }));
+  }
+  if (req.method === "GET" && p === "/agents") return json(res, 200, { keys: pair.listKeys() });
+  if (req.method === "DELETE" && (m = p.match(/^\/agents\/([^/]+)$/))) {
+    const r = pair.revoke(decodeURIComponent(m[1]), by);
+    if (r.ok) closeSessionsForKey(r.id ?? decodeURIComponent(m[1]), r.revoked);
+    return json(res, r.ok ? 200 : 404, r);
+  }
   return json(res, 404, { error: "not found" });
 }
 
@@ -141,22 +176,36 @@ async function api(req, res, url) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://space");
   try {
-    if (url.pathname === "/_paddock/healthz") return json(res, 200, { ok: true, space: config.space });
+    if (url.pathname === "/_paddock/healthz") return json(res, 200, { ok: true, space: config.space, paddock: 1, pairing: true });
+    // Asking to join needs no token: that is the point. Approval needs one.
+    if (url.pathname === "/_paddock/pair" && req.method === "POST") {
+      const b = await readJson(req).catch(() => ({}));
+      const r = pair.request(b);
+      return json(res, r.error ? r.status : 200, r);
+    }
+    let pm;
+    if (req.method === "GET" && (pm = url.pathname.match(/^\/_paddock\/pair\/([^/]+)$/))) {
+      return json(res, 200, pair.poll(pm[1], url.searchParams.get("secret")));
+    }
     if (url.pathname === "/_paddock/login") {
       if (!tokenOk(url.searchParams.get("token"))) return json(res, 401, { error: "wrong token" });
       res.writeHead(302, { "set-cookie": `${COOKIE}=${encodeURIComponent(config.token)}; HttpOnly; SameSite=Strict; Path=/`, location: "/_paddock/" });
       return res.end();
     }
-    if (!authorized(req)) {
+    const who = identify(req);
+    if (!who) {
       res.writeHead(401, { "content-type": "text/plain", "www-authenticate": "Bearer" });
-      return res.end("paddock: this space needs its token. Open it with `paddock open <space>`.\n");
+      return res.end("paddock: this space needs a token or an agent key. Agents: `paddock join`. People: `paddock open <space>`.\n");
     }
-    if (url.pathname === "/mcp") return await handleMcp(req, res);
+    if (who.role === "agent" && !agentAllowed(req, url.pathname)) {
+      return json(res, 403, { error: "agent keys can use the agent tools only; this needs the space token" });
+    }
+    if (url.pathname === "/mcp") return await handleMcp(req, res, who);
     if (url.pathname === "/_paddock" || url.pathname === "/_paddock/") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       return res.end(pageHtml(config.space));
     }
-    if (url.pathname.startsWith("/_paddock/api/")) return await api(req, res, url);
+    if (url.pathname.startsWith("/_paddock/api/")) return await api(req, res, url, who);
     return proxyHttp(req, res);
   } catch (err) {
     state.log({ kind: "error", error: err.message, path: url.pathname });
@@ -166,7 +215,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.on("upgrade", (req, socket, head) => {
-  if (!authorized(req)) {
+  if (identify(req)?.role !== "owner") {
     socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
     return;
   }
