@@ -13,7 +13,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        tini procps ca-certificates curl dbus dbus-x11 at-spi2-core \
-       chromium chromium-sandbox mousepad xfce4-terminal fonts-noto-color-emoji fonts-liberation \
+       chromium chromium-sandbox mousepad xfce4-terminal fonts-noto-color-emoji fonts-noto-cjk fonts-liberation \
        sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 

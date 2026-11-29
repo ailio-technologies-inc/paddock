@@ -66,9 +66,11 @@ step("agent-a navigated its own tab");
 
 const stateB = (await b.call("get_browser_state", { pid, window_id })).data;
 const tabAforB = stateB.tabs.find((t) => t.url.includes("agent=a"));
+// agent-a moves on after agent-b looked: agent-b's view of the tab is now stale.
+await a.call("browser_navigate", { target_id, tab_id: tabA.tab_id, url: "https://example.com/?agent=a&step=3" });
 const steal = await b.call("browser_navigate", { target_id: stateB.target_id, tab_id: tabAforB.tab_id, url: "https://example.net/" });
 assert.ok(steal.isError && /leased by agent-a/.test(steal.text), `agent-b is refused on agent-a's tab: ${steal.text}`);
-step(`agent-b refused on agent-a's tab: "${steal.text.split(".")[0]}"`);
+step(`agent-b refused on agent-a's tab, even with a stale view of it: "${steal.text.split(".")[0]}"`);
 
 const tabBforB = stateB.tabs.find((t) => t.url.includes("agent=b"));
 const navB = await b.call("browser_navigate", { target_id: stateB.target_id, tab_id: tabBforB.tab_id, url: "https://example.org/?agent=b&step=2" });

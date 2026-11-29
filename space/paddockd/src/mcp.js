@@ -84,18 +84,26 @@ async function physicalTab(tabMap, tabId) {
   return hits.length === 1 ? { resource: `tab:${hits[0].id}`, url: hits[0].url } : null;
 }
 
-/** The windows, tabs or apps a cua-driver call acts on, as lease resources. */
-async function resourcesOf(tool, args, tabMap) {
+/**
+ * The windows, tabs or apps a cua-driver call acts on, as lease resources.
+ * `refresh(target_id, tab_id)` re-reads one tab through the agent's own
+ * session when its address is stale. A browser tab that still cannot be told
+ * apart is returned in `unresolved`, and the call is refused: failing open
+ * would let one agent drive another's tab.
+ */
+async function resourcesOf(tool, args, tabMap, refresh) {
   const out = new Map(); // resource -> note
+  const unresolved = [];
   const visit = async (a, t) => {
     if (!a || typeof a !== "object") return;
     // The browser is shared: attaching to it or acting on a page only ever
     // claims that page's tab, never the whole browser window.
     if (String(t).startsWith("browser_") || t === "page") {
-      if (a.tab_id) {
-        const p = await physicalTab(tabMap, a.tab_id);
-        if (p) out.set(p.resource, safeUrl(p.url));
-      }
+      if (!a.tab_id) return;
+      let p = await physicalTab(tabMap, a.tab_id);
+      if (!p && a.target_id) { await refresh(a.target_id, a.tab_id); p = await physicalTab(tabMap, a.tab_id); }
+      if (p) out.set(p.resource, safeUrl(p.url));
+      else unresolved.push(a.tab_id);
       return;
     }
     if (a.window_id != null) out.set(`window:${a.window_id}`, undefined);
@@ -104,20 +112,23 @@ async function resourcesOf(tool, args, tabMap) {
   };
   await visit(args, tool);
   if (tool === "run_steps" && Array.isArray(args.steps)) for (const s of args.steps) await visit(s?.args, s?.tool);
-  return out;
+  return { resources: out, unresolved };
 }
 
 // cua-driver tools that take a `session` label, learned from tools/list.
 // paddockd fills the label with the agent's name when the agent leaves it
 // out: browser actions require one, and it gives each agent its own cursor.
 const sessionTools = new Set();
-function sessionLabel(agent) {
-  return agent.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "agent";
+// Session labels are global on the cua-driver daemon, so each MCP session
+// gets its own: the agent's name plus a short id.
+function sessionLabel(agent, sessionId) {
+  const base = agent.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "agent";
+  return `${base}-${sessionId.slice(0, 4)}`;
 }
-function withSession(tool, args, agent) {
+function withSession(tool, args, label) {
   const takes = sessionTools.size ? sessionTools.has(tool) : String(tool).startsWith("browser_") || tool === "get_browser_state";
   if (!takes || args.session) return args;
-  return { ...args, session: sessionLabel(agent) };
+  return { ...args, session: label };
 }
 
 // ---- paddock_* tools -------------------------------------------------------
@@ -227,6 +238,21 @@ async function openSession(req, initParams) {
 
   const pending = new Map(); // request id -> {tool, args, started}
   const tabMap = new Map(); // this session's tab id -> {url, title}
+  const label = sessionLabel(agent, sessionId);
+
+  // paddockd's own requests on the agent's cua-driver session (never forwarded).
+  const internal = new Map();
+  let internalSeq = 0;
+  const ask = (name, args) => new Promise((resolve) => {
+    const id = `paddock-${++internalSeq}`;
+    const timer = setTimeout(() => { internal.delete(id); resolve(null); }, 10_000);
+    internal.set(id, (msg) => { clearTimeout(timer); resolve(msg.result ?? null); });
+    driver.send({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: { ...args, session: label } } }).catch(() => resolve(null));
+  });
+  const refresh = async (target_id, tab_id) => {
+    const r = await ask("get_browser_state", { target_id, tab_id });
+    if (r) rememberTabs(tabMap, r);
+  };
   const listIds = new Set();
   const initIds = new Set();
 
@@ -256,7 +282,12 @@ async function openSession(req, initParams) {
             state.log({ kind: "call.refused", agent, tool: name, reason: "paused" });
             return replyTo(msg.id, text(`Refused: ${p.by} paused agents in this space${p.reason ? ` (${p.reason})` : ""}. Reads still work; wait for them to resume, do not retry in a loop.`, true));
           }
-          for (const [r, note] of await resourcesOf(name, args, tabMap)) {
+          const { resources, unresolved } = await resourcesOf(name, args, tabMap, refresh);
+          if (unresolved.length) {
+            state.log({ kind: "call.refused", agent, tool: name, reason: "tab not identified" });
+            return replyTo(msg.id, text("Refused: paddock could not tell which browser tab this is, so it cannot check that no other agent holds it (the tab may have closed, or another tab has the same address and title). Call get_browser_state again and retry with a current tab_id.", true));
+          }
+          for (const [r, note] of resources) {
             const got = state.acquire(r, agent, { ttl: IMPLICIT_LEASE_TTL_S, note });
             if (!got.ok) {
               state.log({ kind: "call.refused", agent, tool: name, resource: r, holder: got.holder });
@@ -264,10 +295,10 @@ async function openSession(req, initParams) {
             }
           }
         }
-        const sent = withSession(name, args, agent);
+        const sent = withSession(name, args, label);
         if (sent !== args) msg = { ...msg, params: { ...msg.params, arguments: sent } };
         if (name === "run_steps" && Array.isArray(sent.steps)) {
-          const steps = sent.steps.map((s) => (s?.tool && s.args ? { ...s, args: withSession(s.tool, s.args, agent) } : s));
+          const steps = sent.steps.map((s) => (s?.tool && s.args ? { ...s, args: withSession(s.tool, s.args, label) } : s));
           msg = { ...msg, params: { ...msg.params, arguments: { ...msg.params.arguments, steps } } };
         }
         pending.set(msg.id, { tool: name, args, started: Date.now() });
@@ -279,6 +310,11 @@ async function openSession(req, initParams) {
   };
 
   driver.onmessage = async (msg) => {
+    if (typeof msg.id === "string" && internal.has(msg.id)) {
+      const done = internal.get(msg.id);
+      internal.delete(msg.id);
+      return done(msg);
+    }
     if (msg.id !== undefined && initIds.has(msg.id) && msg.result) {
       initIds.delete(msg.id);
       msg.result.instructions = `${msg.result.instructions ?? ""}\n${PADDOCK_INSTRUCTIONS}`.trim();

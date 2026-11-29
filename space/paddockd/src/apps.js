@@ -3,7 +3,7 @@
 // declared in <data>/paddock/apps.json:
 //   [{ "name": "slack", "command": "slack", "args": [], "autostart": true }]
 import { spawn, execFile } from "node:child_process";
-import { existsSync, readFileSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { config } from "./config.js";
@@ -26,6 +26,7 @@ const builtin = [
       "--no-default-browser-check",
       "--password-store=basic",
       "--start-maximized",
+      "--hide-crash-restore-bubble",
     ],
     autostart: true,
     keepAlive: true,
@@ -33,6 +34,15 @@ const builtin = [
       mkdirSync(browserProfile, { recursive: true });
       // One Chromium per space: a lock left by a previous container is stale.
       for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) rmSync(join(browserProfile, f), { force: true });
+      // A container stop kills Chromium; don't greet people with "Restore pages?".
+      const prefs = join(browserProfile, "Default", "Preferences");
+      if (existsSync(prefs)) {
+        try {
+          const p = JSON.parse(readFileSync(prefs, "utf8"));
+          p.profile = { ...p.profile, exit_type: "Normal", exited_cleanly: true };
+          writeFileSync(prefs, JSON.stringify(p));
+        } catch {}
+      }
     },
   },
   { name: "editor", description: "Mousepad text editor", command: "mousepad", args: [] },

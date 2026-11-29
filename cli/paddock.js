@@ -125,7 +125,13 @@ const commands = {
     const [name, url] = positionals;
     if (!name || !url) die("usage: paddock add <space> <url> --token <token>   (or pipe the token on stdin)");
     valid(name);
-    const token = values.token ?? (process.stdin.isTTY ? die("give --token, or pipe the token on stdin") : readFileSync(0, "utf8").trim());
+    let token = values.token;
+    if (!token) {
+      if (process.stdin.isTTY) die("give --token, or pipe the token on stdin");
+      const chunks = [];
+      for await (const c of process.stdin) chunks.push(c);
+      token = Buffer.concat(chunks).toString("utf8").trim();
+    }
     const s = { name, url: url.replace(/\/$/, ""), token };
     await call(s, "/_paddock/api/status").catch((e) => die(`could not reach ${name} at ${url}: ${e.message}`));
     const reg = readRegistry();
