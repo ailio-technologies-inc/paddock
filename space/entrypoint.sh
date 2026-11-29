@@ -24,11 +24,11 @@ eval "$(dbus-launch --sh-syntax)"
 export DBUS_SESSION_BUS_ADDRESS
 export GTK_MODULES=gail:atk-bridge NO_AT_BRIDGE=0 ACCESSIBILITY_ENABLED=1
 
-# HiDPI by default: a 2880x1800 screen drawn at 2x looks like 1440x900, but
-# stays sharp on Retina viewers instead of being stretched. PADDOCK_SCALE=1
-# with PADDOCK_RESOLUTION=1600x1000 gives the old, lighter setup.
-export PADDOCK_SCALE="${PADDOCK_SCALE:-2}"
-export SCREEN_RELAY_RESOLUTION="${PADDOCK_RESOLUTION:-2880x1800}"
+# 1600x1000 at 1x by default. Without a GPU, Chrome draws every pixel in
+# software: at 2x (2880x1800) a scroll ran at 4-8 fps, at 1x about 45 fps.
+# Sharper, slower: paddock up <space> --resolution 2400x1500 --scale 1.5.
+export PADDOCK_SCALE="${PADDOCK_SCALE:-1}"
+export SCREEN_RELAY_RESOLUTION="${PADDOCK_RESOLUTION:-1600x1000}"
 screen-relay up -d --json > "$PADDOCK_RUN/relay-up.json"
 
 # Adopt the desktop session's environment (display, X authority, its D-Bus and
@@ -43,9 +43,12 @@ let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
 dbus-send --session --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set string:org.a11y.Status string:IsEnabled variant:boolean:true 2>/dev/null || true
 
 # Scale the desktop itself (panel, GTK apps) to match.
+# GTK only scales by whole numbers; fractional scales (1.5) go through DPI.
 if [ "$PADDOCK_SCALE" != "1" ]; then
-  xfconf-query -c xsettings -p /Gdk/WindowScalingFactor -n -t int -s "$PADDOCK_SCALE" 2>/dev/null || true
-  xfconf-query -c xsettings -p /Xft/DPI -n -t int -s $((96 * PADDOCK_SCALE)) 2>/dev/null || true
+  gdk_scale=$(awk -v s="$PADDOCK_SCALE" 'BEGIN { printf "%d", (s == int(s)) ? s : 1 }')
+  dpi=$(awk -v s="$PADDOCK_SCALE" -v g="$gdk_scale" 'BEGIN { printf "%d", 96 * s / g }')
+  xfconf-query -c xsettings -p /Gdk/WindowScalingFactor -n -t int -s "$gdk_scale" 2>/dev/null || true
+  xfconf-query -c xsettings -p /Xft/DPI -n -t int -s "$((dpi * 1024))" 2>/dev/null || xfconf-query -c xsettings -p /Xft/DPI -n -t int -s "$dpi" 2>/dev/null || true
 fi
 
 cua-driver telemetry disable >/dev/null 2>&1 || true

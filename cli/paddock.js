@@ -177,7 +177,7 @@ function configureClient(client, scope, name, url, key) {
 const commands = {
   async up(argv) {
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
-      tailnet: { type: "boolean" }, port: { type: "string" }, image: { type: "string" }, resolution: { type: "string" },
+      tailnet: { type: "boolean" }, port: { type: "string" }, image: { type: "string" }, resolution: { type: "string" }, scale: { type: "string" },
     } });
     const name = positionals[0] ?? die("usage: paddock up <space> [--tailnet] [--port N] [--resolution 1600x1000]");
     valid(name);
@@ -194,6 +194,7 @@ const commands = {
         "--security-opt", `seccomp=${seccomp}`,
         "-e", `PADDOCK_SPACE=${name}`,
         ...(values.resolution ? ["-e", `PADDOCK_RESOLUTION=${values.resolution}`] : []),
+        ...(values.scale ? ["-e", `PADDOCK_SCALE=${values.scale}`] : []),
         "-p", `${bind}:${port}:7700`,
         "-v", `${container}-data:/data`,
         values.image ?? DEFAULT_IMAGE]);

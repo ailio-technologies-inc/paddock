@@ -68,22 +68,36 @@ export async function watch(space, { call }) {
   // shows an image only once decoded and replacing in place flashes.
   // Between full frames only the changed region is sent, snapped to whole
   // cells, as a small patch image on top: typing costs KBs, not a megabyte.
-  let seq = 0, prev = null, patches = [], patchNo = 0;
+  let seq = 0, prev = null, patches = [], patchNo = 0, lastFull = 0, refine = null;
   const FULL_IDS = 3, PATCH_BASE = 100, MAX_PATCHES = 40;
-  const sendImage = (rgb, w, h, id, row, col) => {
+  const sendImage = (rgb, w, h, id, row, col, cells) => {
     const z = deflateSync(rgb, { level: 1 }).toString("base64");
+    const fit = cells ? `,c=${cells.c},r=${cells.r}` : "";
     let o = `\x1b[${row};${col}H`;
     for (let i = 0; i < z.length; i += 4096) {
       const more = i + 4096 < z.length ? 1 : 0;
       o += i === 0
-        ? esc(`a=T,f=24,s=${w},v=${h},o=z,i=${id},p=1,z=${++seq},q=2,C=1,m=${more}`, z.slice(i, i + 4096))
+        ? esc(`a=T,f=24,s=${w},v=${h},o=z,i=${id},p=1,z=${++seq},q=2,C=1${fit},m=${more}`, z.slice(i, i + 4096))
         : esc(`m=${more}`, z.slice(i, i + 4096));
     }
     return { o, bytes: z.length };
   };
-  const fullFrame = (rgb, w, h) => {
+  /** Every other pixel in both directions: a quarter of the data. */
+  const half = (rgb, w, h) => {
+    const hw = w >> 1, hh = h >> 1, outb = Buffer.alloc(hw * hh * 3);
+    for (let y = 0; y < hh; y++) {
+      const src = y * 2 * w * 3, dst = y * hw * 3;
+      for (let x = 0; x < hw; x++) { const a = src + x * 6, b = dst + x * 3; outb[b] = rgb[a]; outb[b + 1] = rgb[a + 1]; outb[b + 2] = rgb[a + 2]; }
+    }
+    return { buf: outb, w: hw, h: hh };
+  };
+  const fullFrame = (rgb, w, h, low = false) => {
     const id = 1 + (frameNo % FULL_IDS), stale = 1 + ((frameNo + 1) % FULL_IDS);
-    let { o, bytes } = sendImage(rgb, w, h, id, 1, 1);
+    let o, bytes;
+    if (low) {
+      const hr = half(rgb, w, h);
+      ({ o, bytes } = sendImage(hr.buf, hr.w, hr.h, id, 1, 1, { c: Math.round(w / cell.w), r: Math.round(h / cell.h) }));
+    } else ({ o, bytes } = sendImage(rgb, w, h, id, 1, 1));
     if (frameNo >= 2) o += esc(`a=d,d=I,i=${stale},q=2`);
     for (const pid of patches) o += esc(`a=d,d=I,i=${pid},q=2`); // the new frame covers them
     patches = [];
@@ -116,7 +130,15 @@ export async function watch(space, { call }) {
     let bytes, kind;
     const r = prev && patches.length < MAX_PATCHES ? changed(rgb, w, h) : undefined;
     if (r === null) return; // nothing changed
-    if (!r || r.w * r.h > w * h * 0.4) { bytes = fullFrame(rgb, w, h); kind = "full"; frameNo++; }
+    if (!r || r.w * r.h > w * h * 0.4) {
+      // Moving (another big change within 300 ms): half resolution now, and a
+      // sharp frame once it settles.
+      const moving = Date.now() - lastFull < 300;
+      bytes = fullFrame(rgb, w, h, moving); kind = moving ? "full-low" : "full"; frameNo++;
+      lastFull = Date.now();
+      clearTimeout(refine);
+      if (moving) refine = setTimeout(() => { if (last) { fullFrame(last.rgb, last.w, last.h); frameNo++; debug("draw", "refine"); } }, 200);
+    }
     else {
       const crop = Buffer.alloc(r.w * r.h * 3);
       for (let y = 0; y < r.h; y++) {
@@ -155,7 +177,7 @@ export async function watch(space, { call }) {
     const maxWidth = Number(process.env.PADDOCK_WATCH_WIDTH) || Math.max(320, Math.min(paneW, Math.floor((paneH * desk.w) / desk.h)));
     debug("stream", `maxWidth=${maxWidth}`);
     streamControl = mode === "interact";
-    const mine = openStream(space, { maxWidth, control: streamControl, onFrame, onClose: (err) => {
+    const mine = openStream(space, { maxWidth, upscale: true, control: streamControl, onFrame, onClose: (err) => {
       debug("closed", err?.message ?? "");
       if (err) message = err.message;
       if (quitting) return;

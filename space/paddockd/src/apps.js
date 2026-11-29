@@ -33,7 +33,10 @@ const builtin = [
       "--use-angle=swiftshader",
       "--enable-unsafe-swiftshader",
       "--ignore-gpu-blocklist",
-      `--force-device-scale-factor=${process.env.PADDOCK_SCALE ?? "2"}`,
+      `--force-device-scale-factor=${process.env.PADDOCK_SCALE ?? "1"}`,
+      // Without a GPU every animated scroll step is drawn in software; jump
+      // straight to the new position instead.
+      "--disable-smooth-scrolling",
     ],
     autostart: true,
     keepAlive: true,
@@ -67,7 +70,7 @@ function loadCatalog() {
   return byName;
 }
 
-const env = () => ({ ...process.env, ...config.sessionEnv, GTK_MODULES: "gail:atk-bridge", NO_AT_BRIDGE: "0", GDK_SCALE: process.env.PADDOCK_SCALE ?? "2" });
+const env = () => ({ ...process.env, ...config.sessionEnv, GTK_MODULES: "gail:atk-bridge", NO_AT_BRIDGE: "0", GDK_SCALE: String(Math.max(1, Math.floor(Number(process.env.PADDOCK_SCALE ?? "1")))) });
 
 /** @type {Map<string, {proc: import('node:child_process').ChildProcess, started: number}>} */
 const running = new Map();

@@ -16,9 +16,9 @@ function header(type, gen, seq, len = 0) {
 
 /**
  * @param {{url: string, token: string}} space
- * @param {{ maxWidth?: number, onFrame: (rgb: Buffer, w: number, h: number) => void, onClose?: (err?: Error) => void }} opts
+ * @param {{ maxWidth?: number, upscale?: boolean, onFrame: (rgb: Buffer, w: number, h: number) => void, onClose?: (err?: Error) => void }} opts
  */
-export function openStream(space, { maxWidth = 1600, control = false, onFrame, onClose }) {
+export function openStream(space, { maxWidth = 1600, upscale = false, control = false, onFrame, onClose }) {
   const ws = new WebSocket(`${space.url.replace(/^http/, "ws")}/stream?${control ? "take=1" : "view=1"}`, { protocols: ["nsl1"], headers: { authorization: `Bearer ${space.token}` } });
   ws.binaryType = "arraybuffer";
   let ff = null, outW = 0, outH = 0, pending = Buffer.alloc(0), closed = false, gen = 1;
@@ -34,7 +34,7 @@ export function openStream(space, { maxWidth = 1600, control = false, onFrame, o
   // ffmpeg starts at the first frame, once the desktop size is known, so the
   // output size (and so each raw frame's byte length) is exact.
   const startDecoder = (w, h) => {
-    outW = Math.min(w, maxWidth) & ~1;
+    outW = (upscale ? maxWidth : Math.min(w, maxWidth)) & ~1; // upscale: exactly maxWidth wide
     outH = Math.round((h * outW) / w) & ~1;
     ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "fatal", "-max_error_rate", "1", "-err_detect", "ignore_err",
       "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0", "-f", "h264", "-i", "pipe:0",
