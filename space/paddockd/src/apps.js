@@ -10,13 +10,15 @@ import { config } from "./config.js";
 import * as state from "./state.js";
 
 const run = promisify(execFile);
-const browserProfile = join(config.data, "browser", "default");
+// Google Chrome's own profile; a space made with the older Chromium image
+// starts this one fresh.
+const browserProfile = join(config.data, "browser", "chrome");
 
 const builtin = [
   {
     name: "browser",
-    description: "The shared Chromium, with the space's persistent profile and logins",
-    command: "chromium",
+    description: "The shared Google Chrome, with the space's persistent profile and logins",
+    command: process.env.PADDOCK_BROWSER ?? "google-chrome-stable",
     args: [
       `--user-data-dir=${browserProfile}`,
       `--remote-debugging-port=${config.chromeDebugPort}`,

@@ -13,8 +13,16 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        tini procps ca-certificates curl dbus dbus-x11 at-spi2-core \
-       chromium chromium-sandbox mousepad xfce4-terminal fonts-noto-color-emoji fonts-noto-cjk fonts-liberation \
+       gnupg mousepad xfce4-terminal fonts-noto-color-emoji fonts-noto-cjk fonts-liberation \
        sqlite3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Google Chrome (not Chromium): what people really run, so sites see an
+# ordinary Chrome. From Google's signed apt repository; amd64 and arm64.
+RUN curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
+    && echo "deb [arch=${TARGETARCH} signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends google-chrome-stable \
     && rm -rf /var/lib/apt/lists/*
 
 # screen-relay: the X11 display, the XFCE desktop and the H.264 engine.

@@ -192,7 +192,7 @@ export async function watch(space, { call }) {
   const quit = () => {
     quitting = true;
     stream?.close();
-    out.write("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b[?25h\x1b[2J\x1b[H");
+    out.write("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b[?25h\x1b[2J\x1b[H\x1b[?1049l");
     process.exit(0);
   };
 
@@ -237,7 +237,9 @@ export async function watch(space, { call }) {
   out.on("resize", () => { out.write("\x1b[2J"); layout(); redraw(); statusLine(); });
   process.on("SIGTERM", quit);
   process.on("SIGINT", quit);
-  out.write("\x1b[?25l\x1b[?1000h\x1b[?1003h\x1b[?1006h\x1b[2J");
+  // Alternate screen: terminals send wheel and trackpad scrolling to a
+  // full-screen program there, instead of scrolling their own history.
+  out.write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1003h\x1b[?1006h\x1b[2J");
   layout();
   await refresh();
   startStream();
