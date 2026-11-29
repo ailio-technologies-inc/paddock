@@ -13,7 +13,10 @@ import { watch } from "./watch.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "..");
 const registryFile = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "paddock", "spaces.json");
-const DEFAULT_IMAGE = process.env.PADDOCK_IMAGE ?? "paddock-space:dev";
+const VERSION = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).version;
+// The published image for this version (amd64 and arm64); `paddock build`
+// builds the same image locally from space/.
+const DEFAULT_IMAGE = process.env.PADDOCK_IMAGE ?? `ghcr.io/ailio-technologies-inc/paddock-space:${VERSION}`;
 
 // ---- registry ------------------------------------------------------------------
 // ~/.config/paddock/spaces.json maps a space name to its URL and token. It
@@ -667,12 +670,15 @@ const commands = {
   },
 
   async build() {
+    // Tagged as the published image, so `paddock up` uses this build.
     const r = spawnSync(dockerCmd[0], [...dockerCmd.slice(1), "build", "-t", DEFAULT_IMAGE, join(repo, "space")], { stdio: "inherit" });
     process.exit(r.status ?? 1);
   },
 
+  version() { console.log(VERSION); },
+
   help() {
-    console.log(`paddock: shared desktops for agents and people
+    console.log(`paddock ${VERSION}: shared desktops for agents and people
 
   paddock build                         build the space image
   paddock herdr                         add the paddock pane to the Herdr app
@@ -700,6 +706,6 @@ const commands = {
 };
 
 const [cmd, ...rest] = process.argv.slice(2);
-const fn = commands[cmd ?? "help"] ?? commands[{ "-h": "help", "--help": "help" }[cmd]];
+const fn = commands[cmd ?? "help"] ?? commands[{ "-h": "help", "--help": "help", "-v": "version", "--version": "version" }[cmd]];
 if (!fn) die(`unknown command ${cmd}. \`paddock help\` lists them.`);
 try { await fn(rest); } catch (e) { die(e.message); }

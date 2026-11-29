@@ -1,0 +1,11 @@
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  // paddock.ailio.dev: the project page and install.sh. Static assets only.
+  "name": "paddock-site",
+  "compatibility_date": "2026-11-01",
+  "account_id": "a72eeb1e21690510bdc83c86d82e61b2",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "./public", "not_found_handling": "404-page" },
+  "routes": [{ "pattern": "paddock.ailio.dev", "custom_domain": true }]
+}

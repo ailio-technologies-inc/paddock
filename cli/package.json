@@ -1,9 +1,0 @@
-{
-  "name": "paddock",
-  "version": "0.1.0",
-  "description": "Shared desktops for agents and people: run a space, join agents to it from any machine, watch and take over live.",
-  "type": "module",
-  "bin": { "paddock": "./paddock.js" },
-  "engines": { "node": ">=22" },
-  "license": "Apache-2.0"
-}

@@ -26,10 +26,21 @@ at once, from any machine, while you watch and take over live.
                                      └─────────────────────────────────────────────┘
 ```
 
+## Install
+
+```sh
+curl -fsSL https://paddock.ailio.dev/install.sh | sh
+# or: npm install -g github:ailio-technologies-inc/paddock#v0.1.0
+```
+
+Needs Node 22+, Docker where spaces run, and ffmpeg where you watch. The
+space image is published for amd64 and arm64 as
+`ghcr.io/ailio-technologies-inc/paddock-space`; `paddock build` builds it
+locally instead.
+
 ## Quick start
 
 ```sh
-paddock build                        # build the space image (once per machine)
 paddock up work --tailnet            # start space "work", reachable on your tailnet
 paddock watch work                   # live video in this terminal (i to interact)
 paddock open work                    # or in your browser

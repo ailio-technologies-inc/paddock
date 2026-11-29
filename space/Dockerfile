@@ -2,6 +2,9 @@
 # and people watch and control through screen-relay. paddockd is the single
 # front door (one port, one token) in front of both.
 FROM node:24-trixie-slim
+LABEL org.opencontainers.image.source="https://github.com/ailio-technologies-inc/paddock" \
+      org.opencontainers.image.description="A paddock space: a shared desktop with Google Chrome that agents drive with cua-driver and people watch with screen-relay" \
+      org.opencontainers.image.licenses="Apache-2.0"
 
 ARG TARGETARCH
 ARG SCREEN_RELAY_VERSION=0.1.5

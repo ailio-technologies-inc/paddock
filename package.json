@@ -1,0 +1,12 @@
+{
+  "name": "paddock",
+  "version": "0.1.0",
+  "description": "Shared desktops for agents and people: a logged-in Chrome many agents drive at once, that you watch and take over live.",
+  "type": "module",
+  "bin": { "paddock": "cli/paddock.js" },
+  "files": ["cli", "space", "herdr-app", "herdr", "LICENSE", "NOTICE", "README.md"],
+  "engines": { "node": ">=22" },
+  "homepage": "https://paddock.ailio.dev",
+  "repository": { "type": "git", "url": "git+https://github.com/ailio-technologies-inc/paddock.git" },
+  "license": "Apache-2.0"
+}
